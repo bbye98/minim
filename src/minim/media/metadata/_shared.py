@@ -4,12 +4,12 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from numbers import Real
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
-from ..._utility import validate_number
+from ..._utility import validate_number, validate_numeric, validate_type
 
 if TYPE_CHECKING:
-    from typing import Any
+    from typing import Any, Self
 
 
 @dataclass(frozen=True, kw_only=True, repr=True, slots=True)
@@ -354,3 +354,195 @@ class AudioTags(ABC):
             Keyword arguments to accept in implementations.
         """
         ...
+
+
+class Position(NamedTuple):
+    """
+    Position within a set.
+    """
+
+    number: int
+    total: int | None = None
+
+    def __str__(self) -> str:
+        return self.to_string()
+
+    @classmethod
+    def _from(
+        cls,
+        position: int | str | tuple[int | str, int | str | None],
+        /,
+        *,
+        name: str,
+        strict: bool,
+    ) -> Self:
+        """
+        Instantiate a :class:`Position` object from an integer, string,
+        or tuple.
+
+        Parameters
+        ----------
+        position : int | str | tuple[int | str, int | str | None]; positional-only
+            Integer, string, or tuple containing the position within a
+            set.
+
+            **Examples**: :code:`2`, :code:`"1/2"`, :code:`(1, 2)`.
+
+        name : str; keyword-only
+            Name or type of the position.
+
+        strict : bool; keyword-only
+            Whether to ensure metadata strictly adheres to the audio
+            format specifications.
+
+        Returns
+        -------
+        position : Position
+            Position within a set.
+        """
+        match position:
+            case int():
+                return cls.from_integer(position, strict=strict)
+            case str():
+                return cls.from_string(position, strict=strict)
+            case tuple() if len(position) == 2:
+                return cls.from_tuple(position, strict=strict)
+            case Position():
+                return position
+            case _:
+                raise TypeError(
+                    f"{name} must be integers, strings, tuples of two "
+                    f"integers and/or strings, or {cls.__name__} "
+                    "objects."
+                )
+
+    @classmethod
+    def from_integer(cls, position: int, /, *, strict: bool = True) -> Self:
+        """
+        Instantiate a :class:`Position` object from an integer.
+
+        Parameters
+        ----------
+        position : int; positional-only
+            Integer containing the position within a set.
+
+            **Example**: :code:`2`.
+
+        strict : bool; keyword-only; default: :code:`True`
+            Whether to ensure metadata strictly adheres to the audio
+            format specifications.
+
+        Returns
+        -------
+        position : Position
+            Position within a set.
+        """
+        validate_number("position", position, int, 1 if strict else None)
+        return cls(position)
+
+    @classmethod
+    def from_string(cls, position: str, /, *, strict: bool = True) -> Self:
+        """
+        Instantiate a :class:`Position` object from a string.
+
+        Parameters
+        ----------
+        position : str; positional-only
+            String containing the position within a set.
+
+            **Examples**: :code:`"1"`, :code:`"1/2".
+
+        strict : bool; keyword-only; default: :code:`True`
+            Whether to ensure metadata strictly adheres to the audio
+            format specifications.
+
+        Returns
+        -------
+        position : Position
+            Position within a set.
+        """
+        validate_type("position", position, str)
+
+        num_slashes = position.count("/")
+        if num_slashes > 1:
+            raise ValueError(f"Invalid position number {position!r}.")
+
+        lower_bound = 1 if strict else None
+        if num_slashes:
+            position = position.split("/", maxsplit=1)
+            validate_numeric("position.number", position[0], int, lower_bound)
+            number = int(position[0])
+            if position[1]:
+                validate_numeric(
+                    "position.total", position[1], int, lower_bound
+                )
+                total = int(position[1])
+                if strict and number > total:
+                    raise ValueError(
+                        f"Position number {number} cannot be greater "
+                        f"than the total {total}."
+                    )
+
+                return cls(number, total)
+            return cls(number)
+        else:
+            validate_numeric("position", position, int, lower_bound)
+            return cls(int(position))
+
+    @classmethod
+    def from_tuple(
+        cls,
+        position: tuple[int | str, int | str | None],
+        /,
+        *,
+        strict: bool = True,
+    ) -> Self:
+        """
+        Instantiate a :class:`Position` object from a tuple.
+
+        Parameters
+        ----------
+        position : tuple[int | str, int | str | None]; positional-only
+            Tuple containing the position within a set.
+
+            **Examples**: :code:`(1, 2)`, :code:`("1", "2")`,
+            :code:`(1, None)`.
+
+        strict : bool; keyword-only; default: :code:`True`
+            Whether to ensure metadata strictly adheres to the audio
+            format specifications.
+
+        Returns
+        -------
+        position : Position
+            Position within a set.
+        """
+        lower_bound = 1 if strict else None
+        validate_numeric("position[0]", position[0], int, lower_bound)
+        number = int(position[0])
+        if position[1]:
+            validate_numeric("position[1]", position[1], int, lower_bound)
+            total = int(position[1])
+            if strict and number > total:
+                raise ValueError(
+                    f"Position number {number} cannot be greater "
+                    f"than the total {total}."
+                )
+
+            return cls(number, total)
+        return cls(number, None)
+
+    def to_string(self) -> str:
+        """
+        Convert the position to a string.
+
+        Returns
+        -------
+        position : str
+            Position within a set as a string.
+        """
+        return (
+            f"{self.number}/{self.total}"
+            if self.total is not None
+            else str(self.number)
+        )

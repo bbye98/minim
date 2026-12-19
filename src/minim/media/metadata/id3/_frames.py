@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from datetime import MAXYEAR, MINYEAR, datetime
 from itertools import zip_longest
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, NamedTuple
+from typing import TYPE_CHECKING, ClassVar
 
 from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
 from ...._utility import (
@@ -22,6 +22,7 @@ from ...._utility import (
     validate_range,
     validate_type,
 )
+from .._shared import Position
 from ._shared import (
     ID3V1_GENRES,
     ID3V2_TAG_VERSIONS,
@@ -472,105 +473,6 @@ class DateTime:
         if self._extra is not None:
             dt.append(self._extra)
         return "".join(dt)
-
-
-class Position(NamedTuple):
-    """
-    Position within a set.
-    """
-
-    number: int | str
-    total: int | str | None = None
-
-    def __str__(self) -> str:
-        return self.to_string()
-
-    @classmethod
-    def from_string(cls, position: str, /, *, strict: bool = True) -> Self:
-        """
-        Instantiate a :class:`Position` object from a string.
-
-        Parameters
-        ----------
-        position : str; positional-only
-            String containing the position within a set.
-
-            **Examples**: :code:`"1"`, :code:`"1/2".
-
-        strict : bool; keyword-only; default: :code:`True`
-            Whether to ensure metadata strictly adheres to the audio
-            format specifications.
-
-        Returns
-        -------
-        position : Position
-            Position within a set.
-        """
-        num_slashes = position.count("/")
-        if num_slashes > 1:
-            raise ValueError(f"Invalid position number {position!r}.")
-
-        lower_bound = 1 if strict else None
-        if num_slashes:
-            position = position.split("/", maxsplit=1)
-            validate_numeric("position[0]", position[0], int, lower_bound)
-            if position[1]:
-                validate_numeric("position[1]", position[1], int, lower_bound)
-                return cls(int(position[0]), int(position[1]))
-            return cls(int(position[0]), None)
-        else:
-            validate_numeric(position, position, int, lower_bound)
-            return cls(int(position), None)
-
-    @classmethod
-    def from_tuple(
-        cls,
-        position: tuple[int | str, int | str | None],
-        /,
-        *,
-        strict: bool = True,
-    ) -> Self:
-        """
-        Instantiate a :class:`Position` object from a tuple.
-
-        Parameters
-        ----------
-        position : tuple[int | str, int | str | None]; positional-only
-            Tuple containing the position within a set.
-
-            **Examples**: :code:`(1, 2)`, :code:`("1", "2")`,
-            :code:`(1, None)`.
-
-        strict : bool; keyword-only; default: :code:`True`
-            Whether to ensure metadata strictly adheres to the audio
-            format specifications.
-
-        Returns
-        -------
-        position : Position
-            Position within a set.
-        """
-        lower_bound = 1 if strict else None
-        validate_numeric("position[0]", position[0], int, lower_bound)
-        if position[1]:
-            validate_numeric("position[1]", position[1], int, lower_bound)
-            return cls(int(position[0]), int(position[1]))
-        return cls(int(position[0]), None)
-
-    def to_string(self) -> str:
-        """
-        Convert the position to a string.
-
-        Returns
-        -------
-        position : str
-            Position within a set as a string.
-        """
-        return (
-            f"{self.number}/{self.total}"
-            if self.total is not None
-            else str(self.number)
-        )
 
 
 class ID3v2FrameFlags:
@@ -5470,26 +5372,12 @@ class ID3v2TPOSFrame(ID3v2StructuredTextInfoFrame):
         discs : Position or list[Position]
             Parsed disc numbers.
         """
-        match discs:
-            case int():
-                return Position(discs)
-            case str():
-                return Position.from_string(discs, strict=strict)
-            case tuple() if len(discs) == 2:
-                return Position.from_tuple(discs, strict=strict)
-            case list():
-                return [
-                    ID3v2TPOSFrame._parse(disc, strict=strict)
-                    for disc in discs
-                ]
-            case Position():
-                return discs
-            case _:
-                raise TypeError(
-                    "`disc` must be one or more integers, strings, "
-                    "tuples of two integers and/or strings, or "
-                    "Position objects."
-                )
+        if isinstance(discs, list):
+            return [
+                ID3v2TPOSFrame._parse(disc, strict=strict) for disc in discs
+            ]
+
+        return Position._from(discs, name="`discs`", strict=strict)
 
 
 class ID3v2TPROFrame(ID3v2CopyrightTextInfoFrame):
@@ -5588,26 +5476,12 @@ class ID3v2TRCKFrame(ID3v2StructuredTextInfoFrame):
         tracks : Position or list[Position]
             Parsed track numbers.
         """
-        match tracks:
-            case int():
-                return Position(tracks)
-            case str():
-                return Position.from_string(tracks, strict=strict)
-            case tuple() if len(tracks) == 2:
-                return Position.from_tuple(tracks, strict=strict)
-            case list():
-                return [
-                    ID3v2TRCKFrame._parse(track, strict=strict)
-                    for track in tracks
-                ]
-            case Position():
-                return tracks
-            case _:
-                raise TypeError(
-                    "`tracks` must be one or more integers, strings, "
-                    "tuples of two integers and/or strings, or "
-                    "Position objects."
-                )
+        if isinstance(tracks, list):
+            return [
+                ID3v2TRCKFrame._parse(track, strict=strict) for track in tracks
+            ]
+
+        return Position._from(tracks, name="`tracks`", strict=strict)
 
 
 class ID3v2TRDAFrame(ID3v2TextInfoFrame):

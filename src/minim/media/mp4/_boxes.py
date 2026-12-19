@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, ClassVar
 from ..._types import ORDERED_COLLECTION_TYPES, BytesLike
 from ..._utility import as_buffer, join_values, validate_number, validate_type
 from .._shared import NULPadding
+from ..metadata._shared import Position
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -23,9 +24,8 @@ class MP4Box(ABC):
 
     _REGISTRY: ClassVar[dict[bytes, type[MP4Box]]] = {}
 
-    _fourcc: bytes | set[bytes]
+    _fourcc: bytes
     _payload: bytes | list[MP4Box]
-    _is_top_level: bool
 
     __slots__ = ()
 
@@ -41,17 +41,18 @@ class MP4Box(ABC):
                         f"Subclass {cls.__name__} must define {req_attr!r}."
                     )
 
-            if isinstance(cls._fourcc, bytes):
-                cls._REGISTRY[cls._fourcc] = cls
-            else:
-                for fourcc in cls._fourcc:
-                    cls._REGISTRY[fourcc] = cls
+            cls._REGISTRY[cls._fourcc] = cls
 
     @classmethod
     @abstractmethod
     def _from_stream(
-        cls, stream: memoryview, /, *, strict: bool
-    ) -> tuple[Self, int, bool]:
+        cls,
+        stream: memoryview,
+        /,
+        *,
+        parent: MP4Box | None,
+        strict: bool,
+    ) -> tuple[Self, int, bool, int]:
         """
         Instantiate an MP4 box object from a bytestream.
 
@@ -60,8 +61,12 @@ class MP4Box(ABC):
         stream : memoryview; positional-only
             Bytestream containing the MP4 box data.
 
-        strict : bool; keyword-only
+        parent : MP4Box or None; keyword-only
             Unused keyword argument included only for compatibility.
+
+        strict : bool; keyword-only
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
 
         Returns
         -------
@@ -73,18 +78,25 @@ class MP4Box(ABC):
 
         has_extended_header : bool
             Whether the MP4 box has an extended header.
+
+        offset : int
+            Offset to the start of the MP4 box payload.
         """
         obj = cls.__new__(cls)
+        obj._parent = parent
         match box_length := int.from_bytes(stream[:4]):
             case 0:
                 box_length = len(stream)
                 has_extended_header = False
+                offset = 8
             case 1:
                 box_length = int.from_bytes(stream[8:16])
                 has_extended_header = True
+                offset = 16
             case _:
                 has_extended_header = False
-        return obj, box_length, has_extended_header
+                offset = 8
+        return obj, box_length, has_extended_header, offset
 
     @classmethod
     def _get_class(cls, fourcc: bytes, /) -> Self:
@@ -153,9 +165,142 @@ class MP4Box(ABC):
     @abstractmethod
     def _payload_length(self) -> int:
         """
-        Box payload length, in bytes.
+        Box payload length, including the full box header when
+        applicable, in bytes.
         """
         ...
+
+    @abstractmethod
+    def serialize(self) -> bytes:
+        """
+        Serialize the MP4 box to a bytestream.
+
+        Returns
+        -------
+        stream : bytes
+            Bytestream containing the MP4 box.
+        """
+        ...
+
+
+class SlottedMP4Box(MP4Box, register=False):
+    """
+    Abstract base class for MP4 boxes, with slots.
+    """
+
+    _FULL_BOX_HEADER: ClassVar[struct.Struct] = struct.Struct(">B3s")
+
+    _is_full: bool
+    _is_top_level: bool
+
+    __slots__ = ("_flags", "_parent", "_version")
+
+    @classmethod
+    @abstractmethod
+    def _from_stream(
+        cls,
+        stream: memoryview,
+        /,
+        *,
+        parent: MP4Box | None,
+        strict: bool,
+    ) -> tuple[Self, int, bool, int]:
+        """
+        Instantiate an MP4 box object from a bytestream.
+
+        Parameters
+        ----------
+        stream : memoryview; positional-only
+            Bytestream containing the MP4 box data.
+
+        parent : MP4Box or None; keyword-only
+            Unused keyword argument included only for compatibility.
+
+        strict : bool; keyword-only
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
+
+        Returns
+        -------
+        box : MP4Box
+            MP4 box.
+
+        box_length : int
+            Length of the MP4 box, in bytes.
+
+        has_extended_header : bool
+            Whether the MP4 box has an extended header.
+
+        offset : int
+            Offset to the start of the MP4 box payload.
+        """
+        if strict and parent is not None and cls._is_top_level:
+            raise ValueError(
+                f"MP4 {cls._fourcc.decode()} box must be a top-level box."
+            )
+
+        obj, box_length, has_extended_header, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
+        )
+        if cls._is_full:
+            obj._version, flags = cls._FULL_BOX_HEADER.unpack_from(
+                stream, offset
+            )
+            obj._flags = int.from_bytes(flags)
+            offset += 4
+        else:
+            obj._flags = None
+            obj._version = None
+        return obj, box_length, has_extended_header, offset
+
+    @property
+    def version(self) -> int | None:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Version.
+        """
+        return self._version
+
+    @version.setter
+    def version(self, value: int) -> None:
+        if self._is_full:
+            validate_number("version", value, int, 0, 255)
+        else:
+            raise ValueError("Cannot set version for a non-full box.")
+        self._version = value
+
+    @property
+    def flags(self) -> int | None:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Flags.
+        """
+        return self._flags
+
+    @flags.setter
+    def flags(self, value: int) -> None:
+        if self._is_full:
+            validate_number("flags", value, int, 0, 0xFFFFFF)
+        else:
+            raise ValueError("Cannot set flags for a non-full box.")
+        self._flags = value
+
+    @property
+    def parent(self) -> MP4Box | None:
+        """
+        :bdg-primary:`get` :bdg-secondary-line:`set` Parent MP4 box.
+        """
+        return self._parent
+
+    @parent.setter
+    def parent(self, value: MP4Box | None) -> None:
+        if self._is_top_level:
+            if value is not None:
+                raise ValueError("Cannot set parent for a top-level box.")
+        else:
+            validate_type("parent", value, MP4Box | None)
+
+        if self._parent is not None:
+            self._parent._payload.remove(self)
+        self._parent = value
 
     def serialize(self) -> bytes:
         """
@@ -169,6 +314,14 @@ class MP4Box(ABC):
         payload = self._payload
         if isinstance(payload, list):
             payload = b"".join(pl.serialize() for pl in payload)
+        if self._is_full:
+            payload = (
+                self._FULL_BOX_HEADER.pack(
+                    self._version,
+                    self._flags.to_bytes(length=3),
+                )
+                + payload
+            )
 
         payload_length = self._payload_length
         if payload_length > 4_294_967_287:
@@ -186,33 +339,9 @@ class MP4Box(ABC):
         )
 
 
-class SlottedMP4Box(MP4Box, register=False):
-    """
-    Abstract base class for MP4 boxes, with slots.
-    """
-
-    __slots__ = ("_parent",)
-
-    @property
-    def parent(self) -> MP4Box | None:
-        """
-        Parent MP4 box.
-        """
-        return self._parent
-
-    @parent.setter
-    def parent(self, value: MP4Box | None) -> None:
-        if self._is_top_level:
-            if value is not None:
-                raise ValueError("Cannot set parent for a top-level box.")
-        else:
-            validate_type("parent", value, MP4Box | None)
-        self._parent = value
-
-
 class MP4ContainerBox(SlottedMP4Box, register=False):
     """
-    Base class for MP4 container boxes.
+    Abstract base class for MP4 container boxes.
     """
 
     __slots__ = ("_payload",)
@@ -223,6 +352,8 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
         /,
         *,
         parent: MP4Box | None = None,
+        version: int | None = None,
+        flags: int | None = None,
     ) -> None:
         """
         Parameters
@@ -232,19 +363,37 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
 
         parent : MP4Box or None; keyword-only; optional
             Parent MP4 box.
+
+        version : int; keyword-only; default: :code:`0`
+            Version. Only applicable to full boxes.
+
+        flags : int; keyword-only; default: :code:`0`
+            Flags. Only applicable to full boxes.
         """
         self.payload = payload
         self.parent = parent
+        self.version = version
+        self.flags = flags
 
     def __repr__(self) -> str:
+        parent_str = (
+            None
+            if self._parent is None
+            else f"<{type(self._parent).__name__}>"
+        )
         return (
             f"{type(self).__name__}(<{len(self._payload)} box(es)>, "
-            f"parent=<{type(self._parent).__name__}>)"
+            f"parent={parent_str})"
         )
 
     @classmethod
     def _from_stream(
-        cls, stream: memoryview, /, *, parent: MP4Box | None, strict: bool
+        cls,
+        stream: memoryview,
+        /,
+        *,
+        parent: MP4Box | None,
+        strict: bool,
     ) -> Self:
         """
         Instantiate an MP4 container box object from a bytestream.
@@ -258,40 +407,38 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
             Parent MP4 box.
 
         strict : bool; keyword-only
-            Unused keyword argument included only for compatibility.
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
 
         Returns
         -------
         box : MP4ContainerBox
             MP4 container box.
         """
-        obj, box_length, has_extended_header = super()._from_stream(
-            stream, strict=strict
-        )
         if strict and parent is not None and cls._is_top_level:
             raise ValueError(
                 f"MP4 {cls._fourcc.decode()} box must be a top-level box."
             )
 
-        obj._parent = parent
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
+        )
         obj._payload = payload = []
-
-        offset = 8 * (1 + has_extended_header)
         while offset < box_length:
             box = MP4Box._get_class(
                 stream[offset + 4 : offset + 8]
             )._from_stream(stream[offset:], parent=obj, strict=strict)
             payload.append(box)
             offset += box._box_length
-
         return obj
 
     @property
     def _payload_length(self) -> int:
         """
-        Box payload length, in bytes.
+        Box payload length, including the full box header when
+        applicable, in bytes.
         """
-        return sum(pl._box_length for pl in self._payload)
+        return 4 * self._is_full + sum(pl._box_length for pl in self._payload)
 
     @property
     def payload(self) -> list[MP4Box]:
@@ -316,9 +463,195 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
                 )
 
 
+class MP4dataBox(SlottedMP4Box):
+    """
+    Metadata (:code:`data`) box.
+    """
+
+    _STRUCT_TYPE_LOCALE: ClassVar[struct.Struct] = struct.Struct(">II")
+
+    _fourcc: ClassVar[bytes] = b"data"
+    _is_full: ClassVar[bool] = False
+    _is_top_level: ClassVar[bool] = False
+
+    __slots__ = ("_data_type", "_locale", "_value")
+
+    def __init__(
+        self,
+        data_type: int,
+        locale: int,
+        value: Any,
+        *,
+        parent: MP4Box | None = None,
+    ) -> None:
+        """
+        Parameters
+        ----------
+        data_type : int
+            Data type.
+
+            **Valid range**: :code:`0` to :code:`4_294_967_295`.
+
+        locale : int
+            Locale.
+
+            **Valid range**: :code:`0` to :code:`4_294_967_295`.
+
+        value : Any
+            Value.
+
+        parent: MP4Box or None; keyword-only; optional
+            Parent MP4 box.
+        """
+        self.parent = parent
+        self.data_type = data_type
+        self.locale = locale
+        self.value = value
+        self._flags = self._version = None
+
+    def __repr__(self) -> str:
+        parent_str = (
+            None
+            if self._parent is None
+            else f"<{type(self._parent).__name__}>"
+        )
+        return (
+            f"{type(self).__name__}(data_type={self._data_type}, "
+            f"locale={self._locale}, value=<{len(self._value)} bytes>, "
+            f"parent={parent_str})"
+        )
+
+    @classmethod
+    def _from_stream(
+        cls, stream: memoryview, /, *, parent: MP4Box | None, strict: bool
+    ) -> Self:
+        """
+        Instantiate a :class:`MP4dataBox` object from a MP4 :code:`data`
+        box bytestream.
+
+        Parameters
+        ----------
+        stream : memoryview; positional-only
+            Bytestream containing the :code:`data` box.
+
+        parent : MP4Box or None; keyword-only
+            Parent MP4 box.
+
+        strict : bool; keyword-only
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
+
+        Returns
+        -------
+        data_box : MP4dataBox
+            MP4 :code:`data` box.
+        """
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
+        )
+        obj._data_type, obj._locale = cls._STRUCT_TYPE_LOCALE.unpack_from(
+            stream, offset
+        )
+        if strict and parent is not None:
+            if not isinstance(parent, MP4MetadataItemBox):
+                raise ValueError(
+                    "MP4 data box must be a child of a MP4 metadata item box."
+                )
+
+            if obj._data_type not in parent._data_types:
+                raise ValueError(
+                    f"Data type {obj._data_type!r} is incompatible with the "
+                    f"parent {parent._fourcc.decode()} box. "
+                )
+
+        obj._value = stream[offset + 8 : box_length].tobytes()
+        return obj
+
+    @property
+    def _payload(self) -> bytes:
+        """
+        Box payload.
+        """
+        return b"".join(
+            (
+                self._data_type.to_bytes(length=4),
+                self._locale.to_bytes(length=4),
+                self._value,
+            )
+        )
+
+    @property
+    def _payload_length(self) -> int:
+        """
+        Box payload length, in bytes.
+        """
+        return 8 + len(self._value)
+
+    @property
+    def data_type(self) -> int:
+        """
+        Data type.
+        """
+        return self._data_type
+
+    @data_type.setter
+    def data_type(self, value: int) -> None:
+        parent = self._parent
+        if parent is None:
+            validate_number("data_type", value, int, 0, 0xFFFFFFFF)
+        elif value not in (data_types := parent._data_types):
+            raise ValueError(
+                f"Data type {value!r} is incompatible with the parent "
+                f"{parent._fourcc.decode()} box. "
+                f"Valid values: {join_values(data_types)}."
+            )
+
+        self._data_type = value
+
+    @property
+    def locale(self) -> int:
+        """
+        Locale.
+        """
+        return self._locale
+
+    @locale.setter
+    def locale(self, value: int) -> None:
+        validate_number("locale", value, int, 0, 0xFFFFFFFF)
+        self._locale = value
+
+    @SlottedMP4Box.parent.setter
+    def parent(self, value: MP4MetadataItemBox | None) -> None:
+        validate_type("parent", value, MP4MetadataItemBox | None)
+        if value is not None and self._data_type not in value._data_types:
+            raise ValueError(
+                f"Data type {self._data_type} is incompatible with the "
+                f"parent {value._fourcc.decode()} box. "
+            )
+
+        self._parent = value
+
+    @property
+    def value(self) -> bytes:
+        """
+        Value.
+        """
+        return self._value
+
+    @value.setter
+    def value(self, value_: Any) -> None:
+        if self._parent is None:
+            validate_type("value", value_, bytes)
+        else:
+            value_, data_type = self._parent._prepare_user_value(value_)
+            if data_type is not None:
+                self._data_type = data_type
+        self._value = value_
+
+
 class MP4freeBox(MP4Box, NULPadding):
     """
-    MP4 free space (:code:`free`) box.
+    Free space (:code:`free`) box.
 
     .. seealso::
 
@@ -327,7 +660,6 @@ class MP4freeBox(MP4Box, NULPadding):
     """
 
     _fourcc: ClassVar[bytes] = b"free"
-    _is_top_level: ClassVar[bool] = False
 
     __slots__ = ("_parent",)
 
@@ -357,14 +689,21 @@ class MP4freeBox(MP4Box, NULPadding):
         self.parent = parent
 
     def __repr__(self) -> str:
-        return (
-            f"{type(self).__name__}({self._length}, "
-            f"parent=<{type(self._parent).__name__}>)"
+        parent_str = (
+            None
+            if self._parent is None
+            else f"<{type(self._parent).__name__}>"
         )
+        return f"{type(self).__name__}({self._length}, parent={parent_str})"
 
     @classmethod
     def _from_stream(
-        cls, stream: memoryview, /, *, parent: MP4Box | None, strict: bool
+        cls,
+        stream: memoryview,
+        /,
+        *,
+        parent: MP4Box | None,
+        strict: bool,
     ) -> Self:
         """
         Instantiate a :class:`MP4freeBox` object from a MP4 :code:`free`
@@ -387,15 +726,13 @@ class MP4freeBox(MP4Box, NULPadding):
         free_box : MP4freeBox
             MP4 :code:`free` box.
         """
-        obj, box_length, has_extended_header = super()._from_stream(
-            stream, strict=strict
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
         )
-        offset = 8 * (1 + has_extended_header)
         if strict and any(stream[offset:box_length]):
             raise ValueError("Non-zero bits found in MP4 free box.")
 
         obj._length = box_length - offset
-        obj._parent = parent
         return obj
 
     @property
@@ -424,10 +761,36 @@ class MP4freeBox(MP4Box, NULPadding):
         validate_type("parent", value, MP4Box | None)
         self._parent = value
 
+    def serialize(self) -> bytes:
+        """
+        Serialize the MP4 :code:`free` box to a bytestream.
+
+        Returns
+        -------
+        stream : bytes
+            Bytestream containing the MP4 :code:`free` box.
+        """
+        payload = self._payload
+        payload_length = self._payload_length
+
+        if payload_length > 4_294_967_287:
+            return b"".join(
+                (
+                    b"\x00\x00\x00\x01",
+                    self._fourcc,
+                    (payload_length + 16).to_bytes(length=8),
+                    payload,
+                )
+            )
+
+        return b"".join(
+            ((payload_length + 8).to_bytes(length=4), self._fourcc, payload)
+        )
+
 
 class MP4ftypBox(SlottedMP4Box):
     """
-    MP4 file type compatibility (:code:`ftyp`) box.
+    File type compatibility (:code:`ftyp`) box.
 
     .. seealso::
 
@@ -437,6 +800,7 @@ class MP4ftypBox(SlottedMP4Box):
     """
 
     _fourcc: ClassVar[bytes] = b"ftyp"
+    _is_full: ClassVar[bool] = False
     _is_top_level: ClassVar[bool] = True
 
     __slots__ = ("_compatible_brands", "_major_brand", "_minor_version")
@@ -471,7 +835,7 @@ class MP4ftypBox(SlottedMP4Box):
         self.compatible_brands = compatible_brands
         self.major_brand = major_brand
         self.minor_version = minor_version
-        self._parent = None
+        self._flags = self._parent = self._version = None
 
     def __repr__(self) -> str:
         return (
@@ -505,13 +869,10 @@ class MP4ftypBox(SlottedMP4Box):
         ftyp_box : MP4ftypBox
             MP4 :code:`ftyp` box.
         """
-        obj, box_length, has_extended_header = super()._from_stream(
-            stream, strict=strict
+        obj, box_length, has_extended_header, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
         )
         if strict:
-            if parent is not None:
-                raise ValueError("MP4 ftyp box must be a top-level box.")
-
             if has_extended_header:
                 raise ValueError(
                     "MP4 ftyp box cannot have an extended header."
@@ -522,7 +883,6 @@ class MP4ftypBox(SlottedMP4Box):
                     "MP4 ftyp box must be at least 16 bytes long."
                 )
 
-        offset = 8 * (1 + has_extended_header)
         end_offset = offset + 4
         obj._major_brand = stream[offset:end_offset].tobytes()
         offset = end_offset
@@ -532,7 +892,6 @@ class MP4ftypBox(SlottedMP4Box):
             stream[i : i + 4].tobytes()
             for i in range(end_offset, box_length, 4)
         ]
-        obj._parent = parent
         return obj
 
     @property
@@ -607,9 +966,28 @@ class MP4ftypBox(SlottedMP4Box):
         self._compatible_brands = compatible_brands
 
 
+class MP4ilstBox(MP4ContainerBox):
+    """
+    Metadata item list (:code:`ilst`) box.
+
+    .. seealso::
+
+       `Metadata item list atom ('ilst') <https://developer.apple.com
+       /documentation/quicktime-file-format/metadata_item_list_atom>`_.
+    """
+
+    _fourcc: ClassVar[bytes] = b"ilst"
+    _is_full: ClassVar[bool] = False
+    _is_top_level: ClassVar[bool] = False
+
+    __slots__ = ()
+
+    # TODO: Special _from_stream() method to handle keyed metadata.
+
+
 class MP4mdatBox(SlottedMP4Box):
     """
-    MP4 media data (:code:`mdat`) box.
+    Media data (:code:`mdat`) box.
 
     .. seealso::
 
@@ -618,6 +996,7 @@ class MP4mdatBox(SlottedMP4Box):
     """
 
     _fourcc: ClassVar[bytes] = b"mdat"
+    _is_full: ClassVar[bool] = False
     _is_top_level: ClassVar[bool] = True
 
     __slots__ = ("_file_path", "_media_data")
@@ -631,7 +1010,7 @@ class MP4mdatBox(SlottedMP4Box):
 
         """
         self.media_data = media_data
-        self._file_path = self._parent = None
+        self._file_path = self._flags = self._parent = self._version = None
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(<{self._payload_length} byte(s)>)"
@@ -644,7 +1023,7 @@ class MP4mdatBox(SlottedMP4Box):
         *,
         parent: MP4Box | None,
         file_path: Path | None,
-        offset: int | None,
+        file_offset: int | None,
         strict: bool,
     ) -> Self:
         """
@@ -662,33 +1041,31 @@ class MP4mdatBox(SlottedMP4Box):
         file_path : Path; keyword-only
             Path to the MP4 file.
 
-        offset : int; keyword-only
-            Byte offset of the start of the bytestream.
+        file_offset : int; keyword-only
+            Byte offset of the start of the :code:`mdat` box bytestream.
 
         strict : bool; keyword-only
-            Unused keyword argument included only for compatibility.
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
 
         Returns
         -------
         mdat_box : MP4mdatBox
             MP4 :code:`mdat` box.
         """
-        obj, box_length, has_extended_header = super()._from_stream(
-            stream, strict=strict
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
         )
-        if strict and parent is not None:
-            raise ValueError("MP4 mdat box must be a top-level box.")
 
-        if file_path is not None and offset is not None:
+        if file_path is not None and file_offset is not None:
             obj._media_data = (
-                offset + 8 * (1 + has_extended_header),
-                offset + box_length,
+                file_offset + offset,
+                file_offset + box_length,
             )
             obj._file_path = file_path
         else:
-            obj._media_data = stream[8 * (1 + has_extended_header) :].tobytes()
+            obj._media_data = stream[offset:].tobytes()
             obj._file_path = None
-        obj._parent = parent
         return obj
 
     @property
@@ -729,9 +1106,30 @@ class MP4mdatBox(SlottedMP4Box):
         self._media_data = bytes(value)
 
 
+# class MP4mdiaBox(MP4ContainerBox):  # TODO
+#     pass
+
+
+class MP4metaBox(MP4ContainerBox):
+    """
+    Metadata (:code:`meta`) box.
+
+    .. seealso::
+
+       `Metadata atom ('meta') <https://developer.apple.com
+       /documentation/quicktime-file-format/metadata_atom>`_.
+    """
+
+    _fourcc: ClassVar[bytes] = b"meta"
+    _is_full: ClassVar[bool] = True
+    _is_top_level: ClassVar[bool] = False
+
+    __slots__ = ()
+
+
 class MP4moovBox(MP4ContainerBox):
     """
-    MP4 movie (:code:`moov`) box.
+    Movie (:code:`moov`) box.
 
     .. seealso::
 
@@ -740,6 +1138,7 @@ class MP4moovBox(MP4ContainerBox):
     """
 
     _fourcc: ClassVar[bytes] = b"moov"
+    _is_full: ClassVar[bool] = False
     _is_top_level: ClassVar[bool] = True
 
     __slots__ = ()
@@ -769,9 +1168,6 @@ class MP4moovBox(MP4ContainerBox):
         moov_box : MP4moovBox
             MP4 :code:`moov` box.
         """
-        if strict and parent is not None:
-            raise ValueError("MP4 moov box must be a top-level box.")
-
         obj = super()._from_stream(stream, parent=parent, strict=strict)
 
         if strict and not any(
@@ -786,7 +1182,7 @@ class MP4moovBox(MP4ContainerBox):
 
 class MP4mvhdBox(SlottedMP4Box):
     """
-    MP4 movie header (:code:`mvhd`) box.
+    Movie header (:code:`mvhd`) box.
 
     .. seealso::
 
@@ -808,6 +1204,7 @@ class MP4mvhdBox(SlottedMP4Box):
     )
 
     _fourcc: ClassVar[bytes] = b"mvhd"
+    _is_full: ClassVar[bool] = True
     _is_top_level: ClassVar[bool] = False
 
     __slots__ = (
@@ -936,6 +1333,11 @@ class MP4mvhdBox(SlottedMP4Box):
         self.next_track_id = next_track_id
 
     def __repr__(self) -> str:
+        parent_str = (
+            None
+            if self._parent is None
+            else f"<{type(self._parent).__name__}>"
+        )
         return (
             f"{type(self).__name__}(version={self.version}, "
             f"flags={self.flags}, "
@@ -952,7 +1354,7 @@ class MP4mvhdBox(SlottedMP4Box):
             f"selection_duration={self.selection_duration}, "
             f"current_time={self.current_time}, "
             f"next_track_id={self.next_track_id}, "
-            f"parent=<{type(self._parent).__name__}>)"
+            f"parent={parent_str})"
         )
 
     @classmethod
@@ -977,14 +1379,12 @@ class MP4mvhdBox(SlottedMP4Box):
         Returns
         -------
         mvhd_box : MP4mvhdBox
-           :class:`MP4mvhdBox` box.
+           MP4 :class:`mvhd` box.
         """
-        obj, _, has_extended_header = super()._from_stream(
-            stream, strict=strict
+        obj, _, has_extended_header, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
         )
-        offset = 8 * (1 + has_extended_header)
-        version, flags = cls._STRUCT_HEADER.unpack_from(stream, offset)
-        if version not in cls._STRUCTS:
+        if obj._version not in cls._STRUCTS:
             raise ValueError(
                 "Invalid MP4 mvhd box version. "
                 f"Valid values: {join_values(cls._STRUCTS)}."
@@ -996,11 +1396,8 @@ class MP4mvhdBox(SlottedMP4Box):
                     "MP4 mvhd box cannot have an extended header."
                 )
 
-            if flags != b"\x00\x00\x00":
+            if obj._flags != 0:
                 raise ValueError("Non-zero bits found in MP4 mvhd box flags.")
-
-        obj._version = version
-        obj._flags = int.from_bytes(flags)
 
         (
             obj._creation_time,
@@ -1026,7 +1423,7 @@ class MP4mvhdBox(SlottedMP4Box):
             obj._selection_duration,
             obj._current_time,
             obj._next_track_id,
-        ) = cls._STRUCTS[version].unpack_from(stream, offset + 4)
+        ) = cls._STRUCTS[obj._version].unpack_from(stream, offset)
 
         if strict:
             if reserved != 10 * b"\x00":
@@ -1038,7 +1435,6 @@ class MP4mvhdBox(SlottedMP4Box):
                 raise ValueError("MP4 mvhd box next track ID cannot be zero.")
 
         obj._transformation_matrix = ((a, b, u), (c, d, v), (x, y, w))
-        obj._parent = parent
         return obj
 
     @property
@@ -1075,14 +1471,7 @@ class MP4mvhdBox(SlottedMP4Box):
         """
         return 112 if self._version else 100
 
-    @property
-    def version(self) -> int:
-        """
-        :bdg-primary:`get` :bdg-secondary:`set` Version.
-        """
-        return self._version
-
-    @version.setter
+    @SlottedMP4Box.version.setter
     def version(self, value: int) -> None:
         if value not in self._STRUCTS:
             raise ValueError(
@@ -1091,18 +1480,6 @@ class MP4mvhdBox(SlottedMP4Box):
             )
 
         self._version = value
-
-    @property
-    def flags(self) -> int:
-        """
-        :bdg-primary:`get` :bdg-secondary:`set` Flags.
-        """
-        return self._flags
-
-    @flags.setter
-    def flags(self, value: int) -> None:
-        validate_number("flags", value, int, 0, 0xFFFFFF)
-        self._flags = value
 
     @property
     def creation_time(self) -> datetime:
@@ -1367,37 +1744,13 @@ class MP4mvhdBox(SlottedMP4Box):
         self._next_track_id = value
 
 
-class MP4ilstBox(MP4ContainerBox):
-    """
-    MP4 metadata item list (:code:`ilst`) box.
-
-    .. seealso::
-
-       `Metadata item list atom ('ilst') <https://developer.apple.com
-       /documentation/quicktime-file-format/metadata_item_list_atom>`_.
-    """
-
-    _fourcc: ClassVar[bytes] = b"ilst"
-    _is_top_level: ClassVar[bool] = False
-
-    __slots__ = ()
-
-
-# class MP4mdiaBox(MP4ContainerBox):
-#     pass
-
-
-# class MP4metaBox(MP4ContainerBox):
-#     pass
-
-
-# class MP4trakBox(MP4ContainerBox):
+# class MP4trakBox(MP4ContainerBox):  # TODO
 #     pass
 
 
 class MP4udtaBox(MP4ContainerBox):
     """
-    MP4 user data (:code:`udta`) box.
+    User data (:code:`udta`) box.
 
     .. seealso::
 
@@ -1406,9 +1759,612 @@ class MP4udtaBox(MP4ContainerBox):
     """
 
     _fourcc: ClassVar[bytes] = b"udta"
+    _is_full: ClassVar[bool] = False
     _is_top_level: ClassVar[bool] = False
 
     __slots__ = ()
+
+
+class MP4MetadataItemBox(MP4ContainerBox, register=False):
+    """
+    Metadata item box.
+    """
+
+    _data_types: ClassVar[range | set[int]]
+
+    _is_full: ClassVar[bool] = False
+    _is_top_level: ClassVar[bool] = False
+
+    __slots__ = ()
+
+    @classmethod
+    @abstractmethod
+    def _prepare_user_value(cls, value: Any, /) -> tuple[bytes, int | None]:
+        """
+        Validate and normalize a user-specified metadata item value.
+
+        Parameters
+        ----------
+        value : Any; positional-only
+            User-specified metadata item value.
+
+        Returns
+        -------
+        value : bytes
+            Normalized metadata item value.
+
+        data_type : int or None
+            Associated data type of the metadata item value, if
+            applicable.
+        """
+        ...
+
+    @abstractmethod
+    def _prepare_value_strings(self) -> list[str]:
+        """
+        Convert metadata item values to strings.
+
+        Returns
+        -------
+        values : list[str]
+            Metadata item values as strings.
+        """
+        ...
+
+    @property
+    def value(self) -> list[str]:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Metadata item value.
+        """
+        return self._prepare_value_strings()
+
+
+class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
+    """
+    Position metadata item box.
+    """
+
+    _STRUCT_PACK_PAYLOAD: ClassVar[struct.Struct] = struct.Struct(">2xHH2x")
+    _STRUCT_UNPACK_PAYLOAD: ClassVar[struct.Struct] = struct.Struct(">2xHH")
+
+    _data_types: ClassVar[set[int]] = {0}
+
+    __slots__ = ()
+
+    @classmethod
+    def _prepare_user_value(
+        cls,
+        value: bytes
+        | int
+        | str
+        | tuple[int | str, int | str | None]
+        | Position,
+        /,
+    ) -> tuple[bytes, int | None]:
+        """
+        Validate and normalize a user-specified position metadata item 
+        value.
+
+        Parameters
+        ----------
+        value : bytes | int | str \
+        | tuple[int | str, int | str | None] | Position; positional-only
+            User-specified position metadata item value.
+
+        Returns
+        -------
+        value : bytes
+            Normalized position metadata item value.
+
+        data_type : int or None
+            Associated data type of the position metadata item value, if
+            applicable.
+        """
+        if isinstance(value, bytes):
+            if (length := len(value)) not in {6, 8}:
+                raise ValueError(
+                    f"{cls._fourcc.decode()} box payload must be 6 or "
+                    "8 bytes long."
+                )
+
+            if value[:2] != b"\x00\x00":
+                raise ValueError(
+                    "Non-zero bits found in reserved first two "
+                    f"bytes of {cls._fourcc.decode()} box "
+                    f"payload."
+                )
+
+            if length == 8 and value[6:] != b"\x00\x00":
+                raise ValueError(
+                    "Non-zero bits found in reserved last two "
+                    f"bytes of {cls._fourcc.decode()} box "
+                    f"payload."
+                )
+
+            number, total = cls._STRUCT_UNPACK_PAYLOAD.unpack(value)
+            if total and number > total:
+                raise ValueError(
+                    f"Position number {number} cannot be greater than "
+                    f"the total {total}."
+                )
+
+            if length != 8:
+                value += b"\x00\x00"
+            return value, 0
+
+        position = Position._from(
+            value,
+            name=f"Non-bytes {cls._fourcc.decode()} box payloads",
+            strict=True,
+        )
+        return cls._STRUCT_PACK_PAYLOAD.pack(
+            position.number, position.total or 0
+        ), 0
+
+    @classmethod
+    def _stringify_value(cls, value: bytes) -> str:
+        """
+        Stringify a position metadata item value.
+
+        Parameters
+        ----------
+        value : bytes
+            Position metadata item value.
+
+        Returns
+        -------
+        value : str
+            Position metadata item value as a string.
+        """
+        number, total = cls._STRUCT_UNPACK_PAYLOAD.unpack_from(value)
+        return f"{number}/{total}" if total else str(number)
+
+    def _prepare_value_strings(self) -> list[str]:
+        """
+        Convert position metadata item values to strings.
+
+        Returns
+        -------
+        values : list[str]
+            Position metadata item values as strings.
+        """
+        return [
+            self._stringify_value(pl._value)
+            for pl in self._payload
+            if isinstance(pl, MP4dataBox)
+        ]
+
+
+class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
+    """
+    Text metadata item box.
+    """
+
+    _data_types: ClassVar[set[int]] = {1, 2}
+
+    __slots__ = ()
+
+    @classmethod
+    def _prepare_user_value(
+        cls, value: bytes | str, /
+    ) -> tuple[bytes, int | None]:
+        """
+        Validate and normalize the text metadata item value.
+
+        Parameters
+        ----------
+        value : bytes | str; positional-only
+            Text metadata item value.
+
+        Returns
+        -------
+        value : bytes
+            Normalized text metadata item value.
+
+        data_type : int or None
+            Associated data type of the text metadata item value, if
+            applicable.
+        """
+        validate_type("value", value, bytes | str)
+        if isinstance(value, str):
+            try:
+                return value.encode("utf-8"), 1
+            except UnicodeEncodeError:
+                return value.encode("utf-16be"), 2
+        return value, None
+
+    def _prepare_value_strings(self) -> list[str]:
+        """
+        Convert text metadata item values to strings.
+
+        Returns
+        -------
+        values : list[str]
+            Text metadata item values as strings.
+        """
+        return [
+            pl._value.decode("utf-8" if pl._data_type == 1 else "utf-16be")
+            for pl in self._payload
+            if isinstance(pl, MP4dataBox)
+        ]
+
+
+# class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
+#     """
+#     Integer metadata item box.
+#     """
+
+#     _data_types: ClassVar[set[int]] = {21}
+
+#     __slots__ = ()
+
+
+# class MP4FreeformMetadataItemBox(MP4MetadataItemBox):
+#     """
+#     Freeform metadata item box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"----"
+#     _data_types: ClassVar[range] = range(0xFFFFFFFF)
+
+#     __slots__ = ()
+
+
+# class MP4KeyedMetadataItemBox(MP4MetadataItemBox):
+#     """
+#     Keyed metadata item box.
+#     """
+
+#     _data_types: ClassVar[range] = range(256)
+
+#     __slots__ = ("_fourcc", "_key")
+
+
+class MP4diskBox(MP4PositionMetadataItemBox):
+    """
+    Disc number (:code:`disk`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"disk"
+
+    __slots__ = ()
+
+
+class MP4trknBox(MP4PositionMetadataItemBox):
+    """
+    Track number (:code:`trkn`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"trkn"
+
+    __slots__ = ()
+
+
+class MP4aARTBox(MP4TextMetadataItemBox):
+    """
+    Album artist (:code:`aART`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"aART"
+
+    __slots__ = ()
+
+
+class MP4cprtBox(MP4TextMetadataItemBox):
+    """
+    Copyright (:code:`cprt`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"cprt"
+
+    __slots__ = ()
+
+
+class MP4descBox(MP4TextMetadataItemBox):
+    """
+    Description (:code:`desc`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"desc"
+
+    __slots__ = ()
+
+
+class MP4keywBox(MP4TextMetadataItemBox):
+    """
+    Keywords (:code:`keyw`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"keyw"
+
+    __slots__ = ()
+
+
+class MP4ldesBox(MP4TextMetadataItemBox):
+    """
+    Long description/synopsis (:code:`ldes`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"ldes"
+
+    __slots__ = ()
+
+
+class MP4soaaBox(MP4TextMetadataItemBox):
+    """
+    Sort album artist (:code:`soaa`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"soaa"
+
+    __slots__ = ()
+
+
+class MP4soalBox(MP4TextMetadataItemBox):
+    """
+    Sort album (:code:`soal`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"soal"
+
+    __slots__ = ()
+
+
+class MP4soarBox(MP4TextMetadataItemBox):
+    """
+    Sort artist (:code:`soar`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"soar"
+
+    __slots__ = ()
+
+
+class MP4socoBox(MP4TextMetadataItemBox):
+    """
+    Sort composer (:code:`soco`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"soco"
+
+    __slots__ = ()
+
+
+class MP4sonmBox(MP4TextMetadataItemBox):
+    """
+    Sort title (:code:`sonm`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"sonm"
+
+    __slots__ = ()
+
+
+class MP4tvenBox(MP4TextMetadataItemBox):
+    """
+    TV episode (:code:`tven`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"tven"
+
+    __slots__ = ()
+
+
+class MP4tvnnBox(MP4TextMetadataItemBox):
+    """
+    TV network (:code:`tvnn`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"tvnn"
+
+    __slots__ = ()
+
+
+class MP4tvshBox(MP4TextMetadataItemBox):
+    """
+    TV show (:code:`tvsh`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"tvsh"
+
+    __slots__ = ()
+
+
+class MP4CARTBox(MP4TextMetadataItemBox):
+    """
+    Artist (:code:`\xa9ART`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9ART"
+
+    __slots__ = ()
+
+
+class MP4CalbBox(MP4TextMetadataItemBox):
+    """
+    Album (:code:`\xa9alb`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9alb"
+
+    __slots__ = ()
+
+
+class MP4CcmtBox(MP4TextMetadataItemBox):
+    """
+    Comment (:code:`\xa9cmt`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9cmt"
+
+    __slots__ = ()
+
+
+class MP4CdayBox(MP4TextMetadataItemBox):
+    """
+    Release date (:code:`\xa9day`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9day"
+
+    __slots__ = ()
+
+
+class MP4CgenBox(MP4TextMetadataItemBox):
+    """
+    Genre (:code:`\xa9gen`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9gen"
+
+    __slots__ = ()
+
+
+class MP4CgrpBox(MP4TextMetadataItemBox):
+    """
+    Grouping (:code:`\xa9grp`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9grp"
+
+    __slots__ = ()
+
+
+class MP4ClyrBox(MP4TextMetadataItemBox):
+    """
+    Lyrics (:code:`\xa9lyr`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9lyr"
+
+    __slots__ = ()
+
+
+class MP4CnamBox(MP4TextMetadataItemBox):
+    """
+    Title (:code:`\xa9nam`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9nam"
+
+    __slots__ = ()
+
+
+class MP4CtooBox(MP4TextMetadataItemBox):
+    """
+    Encoder (:code:`\xa9too`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9too"
+
+    __slots__ = ()
+
+
+class MP4CwrtBox(MP4TextMetadataItemBox):
+    """
+    Composer (:code:`\xa9wrt`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"\xa9wrt"
+
+    __slots__ = ()
+
+
+# class MP4covrBox(MP4MetadataItemBox):
+#     """
+#     Artwork cover (:code:`covr`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"covr"
+#     _data_types: ClassVar[set[int]] = {13, 14, 27}
+
+#     __slots__ = ()
+
+
+# class MP4cpilBox(MP4IntegerMetadataItemBox):
+#     """
+#     Compilation (:code:`cpil`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"cpil"
+
+#     __slots__ = ()
+
+
+# class MP4hdvdBox(MP4IntegerMetadataItemBox):
+#     """
+#     HD video (:code:`hdvd`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"hdvd"
+
+#     __slots__ = ()
+
+
+# class MP4pgapBox(MP4IntegerMetadataItemBox):
+#     """
+#     Gapless playback (:code:`pgap`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"pgap"
+
+#     __slots__ = ()
+
+
+# class MP4stikBox(MP4IntegerMetadataItemBox):
+#     """
+#     Media type (:code:`stik`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"stik"
+
+#     __slots__ = ()
+
+
+# class MP4tmpoBox(MP4IntegerMetadataItemBox):
+#     """
+#     Tempo (:code:`tmpo`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"tmpo"
+
+#     __slots__ = ()
+
+
+# class MP4tvesBox(MP4IntegerMetadataItemBox):
+#     """
+#     Sort TV episode (:code:`tves`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"tves"
+
+#     __slots__ = ()
+
+
+# class MP4tvsnBox(MP4IntegerMetadataItemBox):
+#     """
+#     TV season (:code:`tvsn`) box.
+#     """
+
+#     _fourcc: ClassVar[bytes] = b"tvsn"
+
+#     __slots__ = ()
+
+
+# class MP4meanBox(SlottedMP4Box):
+#     pass
+
+
+# class MP4nameBox(SlottedMP4Box):
+#     pass
+
+
+# class MP4dataBox(SlottedMP4Box):
+#     pass
+
+
+# class MP4FreeformBox(SlottedMP4Box):
+#     pass
 
 
 class UnknownMP4Box(SlottedMP4Box, register=False):
@@ -1416,6 +2372,7 @@ class UnknownMP4Box(SlottedMP4Box, register=False):
     Unknown MP4 box.
     """
 
+    _is_full: ClassVar[bool] = False
     _is_top_level: ClassVar[bool] = False
 
     __slots__ = ("_fourcc", "_payload")
@@ -1433,15 +2390,14 @@ class UnknownMP4Box(SlottedMP4Box, register=False):
         fourcc : bytes
             Four-character code.
 
-        payload : bytes, bytearray, or OrderedCollection[MP4Box]
-            Box payload.
+        payload : bytes, bytearray, MP4Box, or OrderedCollection[MP4Box]
+            Box payload, including the version and flags for full boxes.
 
         parent : MP4Box or None; keyword-only; optional
             Parent box.
-
         """
-        super().__init__()
         self.parent = parent
+        self._flags = self._version = None
 
         validate_type("fourcc", fourcc, bytes)
         if len(fourcc) != 4:
@@ -1464,10 +2420,15 @@ class UnknownMP4Box(SlottedMP4Box, register=False):
                 )
 
     def __repr__(self) -> str:
+        parent_str = (
+            None
+            if self._parent is None
+            else f"<{type(self._parent).__name__}>"
+        )
         return (
             f"{type(self).__name__}(fourcc={self._fourcc!r}, "
             f"payload=<{self._payload_length} byte(s)>, "
-            f"parent=<{type(self._parent).__name__}>)"
+            f"parent={parent_str})"
         )
 
     @classmethod
@@ -1495,14 +2456,11 @@ class UnknownMP4Box(SlottedMP4Box, register=False):
         box : UnknownMP4Box
             Unknown MP4 box.
         """
-        obj, box_length, has_extended_header = super()._from_stream(
-            stream, strict=strict
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
         )
         obj._fourcc = stream[4:8].tobytes()
-        obj._payload = stream[
-            8 * (1 + has_extended_header) : box_length
-        ].tobytes()
-        obj._parent = parent
+        obj._payload = stream[offset:box_length].tobytes()
         return obj
 
     @classmethod

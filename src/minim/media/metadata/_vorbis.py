@@ -50,21 +50,23 @@ class VorbisComment(AudioTags):
 
     _block_type: ClassVar[int] = 4  # FLAC
     _validators: ClassVar[dict[str, Callable]] = {
-        "BPM": lambda value: validate_numeric("BPM", value, int | float, 0),
-        "COMPILATION": lambda value: validate_numeric(
-            "COMPILATION", value, bool | int, 0, 1
+        "BPM": lambda string_: validate_numeric(
+            "BPM", string_, int | float, 0
         ),
-        "DISCNUMBER": lambda value: validate_numeric(
-            "DISCNUMBER", value, int, 1
+        "COMPILATION": lambda string_: validate_numeric(
+            "COMPILATION", string_, bool | int, 0, 1
         ),
-        "DISCTOTAL": lambda value: validate_numeric(
-            "DISCTOTAL", value, int, 1
+        "DISCNUMBER": lambda string_: validate_numeric(
+            "DISCNUMBER", string_, int, 1
         ),
-        "TRACKNUMBER": lambda value: validate_numeric(
-            "TRACKNUMBER", value, int, 1
+        "DISCTOTAL": lambda string_: validate_numeric(
+            "DISCTOTAL", string_, int, 1
         ),
-        "TRACKTOTAL": lambda value: validate_numeric(
-            "TRACKTOTAL", value, int, 1
+        "TRACKNUMBER": lambda string_: validate_numeric(
+            "TRACKNUMBER", string_, int, 1
+        ),
+        "TRACKTOTAL": lambda string_: validate_numeric(
+            "TRACKTOTAL", string_, int, 1
         ),
     }
 

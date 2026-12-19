@@ -169,7 +169,7 @@ class MP4Audio(Audio):
                     view[offset:],
                     parent=None,
                     file_path=file_path,
-                    offset=offset,
+                    file_offset=offset,
                     strict=strict,
                 )
             else:
