@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._types import ORDERED_COLLECTION_TYPES, BytesLike
-from ..._utility import as_buffer, join_values, validate_number, validate_type
+from ..._utility import (
+    as_buffer,
+    join_values,
+    validate_number,
+    validate_numeric,
+    validate_type,
+)
 from .._shared import NULPadding
 from ..metadata._shared import Position
 
@@ -561,7 +567,7 @@ class MP4dataBox(SlottedMP4Box):
             if obj._data_type not in parent._data_types:
                 raise ValueError(
                     f"Data type {obj._data_type!r} is incompatible with the "
-                    f"parent {parent._fourcc.decode()} box. "
+                    f"parent {parent._fourcc.decode()} box."
                 )
 
         obj._value = stream[offset + 8 : box_length].tobytes()
@@ -590,14 +596,13 @@ class MP4dataBox(SlottedMP4Box):
     @property
     def data_type(self) -> int:
         """
-        Data type.
+        :bdg-primary:`get` :bdg-secondary:`set` Data type.
         """
         return self._data_type
 
     @data_type.setter
     def data_type(self, value: int) -> None:
-        parent = self._parent
-        if parent is None:
+        if (parent := self._parent) is None:
             validate_number("data_type", value, int, 0, 0xFFFFFFFF)
         elif value not in (data_types := parent._data_types):
             raise ValueError(
@@ -611,7 +616,7 @@ class MP4dataBox(SlottedMP4Box):
     @property
     def locale(self) -> int:
         """
-        Locale.
+        :bdg-primary:`get` :bdg-secondary:`set` Locale.
         """
         return self._locale
 
@@ -626,7 +631,7 @@ class MP4dataBox(SlottedMP4Box):
         if value is not None and self._data_type not in value._data_types:
             raise ValueError(
                 f"Data type {self._data_type} is incompatible with the "
-                f"parent {value._fourcc.decode()} box. "
+                f"parent {value._fourcc.decode()} box."
             )
 
         self._parent = value
@@ -634,7 +639,7 @@ class MP4dataBox(SlottedMP4Box):
     @property
     def value(self) -> bytes:
         """
-        Value.
+        :bdg-primary:`get` :bdg-secondary:`set` Value.
         """
         return self._value
 
@@ -1770,7 +1775,7 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
     Metadata item box.
     """
 
-    _data_types: ClassVar[range | set[int]]
+    _data_types: ClassVar[range | set[int] | dict[int, Any]]
 
     _is_full: ClassVar[bool] = False
     _is_top_level: ClassVar[bool] = False
@@ -1795,19 +1800,19 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
 
         data_type : int or None
             Associated data type of the metadata item value, if
-            applicable.
+            determinable.
         """
         ...
 
     @abstractmethod
-    def _prepare_value_strings(self) -> list[str]:
+    def _normalize_values(self) -> list[str]:
         """
         Convert metadata item values to strings.
 
         Returns
         -------
         values : list[str]
-            Metadata item values as strings.
+            Valid metadata item values as strings.
         """
         ...
 
@@ -1816,7 +1821,34 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
         """
         :bdg-primary:`get` :bdg-secondary:`set` Metadata item value.
         """
-        return self._prepare_value_strings()
+        return self._normalize_values()
+
+    @value.setter
+    def value(self, value_: Any, /) -> None:
+        if not isinstance(value_, list):
+            value_ = [value_]
+
+        data = []
+        for val in value_:
+            if isinstance(val, MP4dataBox):
+                if val._data_type not in self._data_types:
+                    raise ValueError(
+                        f"Data type {val._data_type!r} is incompatible "
+                        f"with the parent {self._fourcc.decode()} box."
+                    )
+            else:
+                val, data_type = self._prepare_user_value(val)
+                if data_type is None:
+                    raise ValueError(
+                        "The data types of user-specified values for "
+                        f"{self._fourcc.decode()} boxes, when not "
+                        "MP4dataBox objects, must be determinable."
+                    )
+
+                val = MP4dataBox(
+                    data_type=data_type, locale=0, value=val, parent=self
+                )
+            data.append(val)
 
 
 class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
@@ -1840,7 +1872,7 @@ class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
         | tuple[int | str, int | str | None]
         | Position,
         /,
-    ) -> tuple[bytes, int | None]:
+    ) -> tuple[bytes, int]:
         """
         Validate and normalize a user-specified position metadata item 
         value.
@@ -1856,12 +1888,13 @@ class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
         value : bytes
             Normalized position metadata item value.
 
-        data_type : int or None
-            Associated data type of the position metadata item value, if
-            applicable.
+        data_type : int
+            Associated data type (:code:`0`) of the position metadata 
+            item value.
         """
         if isinstance(value, bytes):
-            if (length := len(value)) not in {6, 8}:
+            length = len(value)
+            if length not in {6, 8}:
                 raise ValueError(
                     f"{cls._fourcc.decode()} box payload must be 6 or "
                     "8 bytes long."
@@ -1902,7 +1935,7 @@ class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
         ), 0
 
     @classmethod
-    def _stringify_value(cls, value: bytes) -> str:
+    def _stringify_value(cls, value: bytes) -> str | None:
         """
         Stringify a position metadata item value.
 
@@ -1913,13 +1946,17 @@ class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
 
         Returns
         -------
-        value : str
-            Position metadata item value as a string.
+        value : str or None
+            Stringified position metadata item value. If not valid,
+            :code:`None` is returned.
         """
-        number, total = cls._STRUCT_UNPACK_PAYLOAD.unpack_from(value)
-        return f"{number}/{total}" if total else str(number)
+        try:
+            number, total = cls._STRUCT_UNPACK_PAYLOAD.unpack_from(value)
+            return f"{number}/{total}" if total else str(number)
+        except struct.error:
+            return
 
-    def _prepare_value_strings(self) -> list[str]:
+    def _normalize_values(self) -> list[str]:
         """
         Convert position metadata item values to strings.
 
@@ -1929,9 +1966,10 @@ class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
             Position metadata item values as strings.
         """
         return [
-            self._stringify_value(pl._value)
+            value
             for pl in self._payload
             if isinstance(pl, MP4dataBox)
+            and (value := self._stringify_value(pl._value)) is not None
         ]
 
 
@@ -1940,7 +1978,11 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
     Text metadata item box.
     """
 
-    _data_types: ClassVar[set[int]] = {1, 2}
+    _data_types: ClassVar[dict[int, str]] = {
+        1: "utf-8",
+        2: "utf-16be",
+        3: "shift_jis",
+    }
 
     __slots__ = ()
 
@@ -1953,7 +1995,7 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
 
         Parameters
         ----------
-        value : bytes | str; positional-only
+        value : bytes or str; positional-only
             Text metadata item value.
 
         Returns
@@ -1963,7 +2005,7 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
 
         data_type : int or None
             Associated data type of the text metadata item value, if
-            applicable.
+            determinable.
         """
         validate_type("value", value, bytes | str)
         if isinstance(value, str):
@@ -1973,7 +2015,7 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
                 return value.encode("utf-16be"), 2
         return value, None
 
-    def _prepare_value_strings(self) -> list[str]:
+    def _normalize_values(self) -> list[str]:
         """
         Convert text metadata item values to strings.
 
@@ -1983,20 +2025,79 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
             Text metadata item values as strings.
         """
         return [
-            pl._value.decode("utf-8" if pl._data_type == 1 else "utf-16be")
+            pl._value.decode(self._data_types[pl._data_type])
             for pl in self._payload
-            if isinstance(pl, MP4dataBox)
+            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
         ]
 
 
-# class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
-#     """
-#     Integer metadata item box.
-#     """
+class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
+    """
+    Integer metadata item box.
+    """
 
-#     _data_types: ClassVar[set[int]] = {21}
+    _lower_bound: ClassVar[int | float]
+    _upper_bound: ClassVar[int]
 
-#     __slots__ = ()
+    _data_types: ClassVar[dict[int, bool]] = {
+        21: True,
+        22: False,
+        65: True,
+        66: True,
+        67: True,
+        74: True,
+        75: False,
+        76: False,
+        77: False,
+        78: False,
+    }
+
+    __slots__ = ()
+
+    @classmethod
+    def _prepare_user_value(
+        cls, value: bytes | int | str, /
+    ) -> tuple[bytes, int | None]:
+        """
+        Validate and normalize the integer metadata item value.
+
+        Parameters
+        ----------
+        value : bytes, int, or str; positional-only
+            Integer metadata item value.
+
+        Returns
+        -------
+        value : int
+            Normalized integer metadata item value.
+
+        data_type : int or None
+            Associated data type of the integer metadata item value, if
+            determinable.
+        """
+        validate_numeric(
+            "value", value, int, cls._lower_bound, cls._upper_bound
+        )
+        return int(value), 21 if cls._lower_bound < 0 else 22
+
+    def _normalize_values(self) -> list[str]:
+        """
+        Convert integer metadata item values to strings.
+
+        Returns
+        -------
+        values : list[str]
+            Integer metadata item values as strings.
+        """
+        return [
+            str(
+                int.from_bytes(
+                    pl._value, signed=self._data_types[pl._data_type]
+                )
+            )
+            for pl in self._payload
+            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
+        ]
 
 
 # class MP4FreeformMetadataItemBox(MP4MetadataItemBox):
@@ -2015,7 +2116,7 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
 #     Keyed metadata item box.
 #     """
 
-#     _data_types: ClassVar[range] = range(256)
+#     _data_types: ClassVar[range] = range(0xFFFFFFFF)
 
 #     __slots__ = ("_fourcc", "_key")
 
@@ -2281,74 +2382,88 @@ class MP4CwrtBox(MP4TextMetadataItemBox):
 #     __slots__ = ()
 
 
-# class MP4cpilBox(MP4IntegerMetadataItemBox):
-#     """
-#     Compilation (:code:`cpil`) box.
-#     """
+class MP4cpilBox(MP4IntegerMetadataItemBox):
+    """
+    Compilation (:code:`cpil`) box.
+    """
 
-#     _fourcc: ClassVar[bytes] = b"cpil"
+    _fourcc: ClassVar[bytes] = b"cpil"
+    _lower_bound: ClassVar[float] = -5e-324
+    _upper_bound: ClassVar[int] = 1
 
-#     __slots__ = ()
-
-
-# class MP4hdvdBox(MP4IntegerMetadataItemBox):
-#     """
-#     HD video (:code:`hdvd`) box.
-#     """
-
-#     _fourcc: ClassVar[bytes] = b"hdvd"
-
-#     __slots__ = ()
+    __slots__ = ()
 
 
-# class MP4pgapBox(MP4IntegerMetadataItemBox):
-#     """
-#     Gapless playback (:code:`pgap`) box.
-#     """
+class MP4hdvdBox(MP4IntegerMetadataItemBox):
+    """
+    HD video (:code:`hdvd`) box.
+    """
 
-#     _fourcc: ClassVar[bytes] = b"pgap"
+    _fourcc: ClassVar[bytes] = b"hdvd"
+    _lower_bound: ClassVar[float] = -5e-324
+    _upper_bound: ClassVar[int] = 1
 
-#     __slots__ = ()
-
-
-# class MP4stikBox(MP4IntegerMetadataItemBox):
-#     """
-#     Media type (:code:`stik`) box.
-#     """
-
-#     _fourcc: ClassVar[bytes] = b"stik"
-
-#     __slots__ = ()
+    __slots__ = ()
 
 
-# class MP4tmpoBox(MP4IntegerMetadataItemBox):
-#     """
-#     Tempo (:code:`tmpo`) box.
-#     """
+class MP4pgapBox(MP4IntegerMetadataItemBox):
+    """
+    Gapless playback (:code:`pgap`) box.
+    """
 
-#     _fourcc: ClassVar[bytes] = b"tmpo"
+    _fourcc: ClassVar[bytes] = b"pgap"
+    _lower_bound: ClassVar[float] = -5e-324
+    _upper_bound: ClassVar[int] = 1
 
-#     __slots__ = ()
-
-
-# class MP4tvesBox(MP4IntegerMetadataItemBox):
-#     """
-#     Sort TV episode (:code:`tves`) box.
-#     """
-
-#     _fourcc: ClassVar[bytes] = b"tves"
-
-#     __slots__ = ()
+    __slots__ = ()
 
 
-# class MP4tvsnBox(MP4IntegerMetadataItemBox):
-#     """
-#     TV season (:code:`tvsn`) box.
-#     """
+class MP4stikBox(MP4IntegerMetadataItemBox):
+    """
+    Media type (:code:`stik`) box.
+    """
 
-#     _fourcc: ClassVar[bytes] = b"tvsn"
+    _fourcc: ClassVar[bytes] = b"stik"
+    _lower_bound: ClassVar[float] = -5e-324
+    _upper_bound: ClassVar[int] = 0x7F
 
-#     __slots__ = ()
+    __slots__ = ()
+
+
+class MP4tmpoBox(MP4IntegerMetadataItemBox):
+    """
+    Tempo (:code:`tmpo`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"tmpo"
+    _lower_bound: ClassVar[float] = -5e-324
+    _upper_bound: ClassVar[int] = 0x7FFF
+
+    __slots__ = ()
+
+
+class MP4tvesBox(MP4IntegerMetadataItemBox):
+    """
+    Sort TV episode (:code:`tves`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"tves"
+    _lower_bound: ClassVar[int] = -0x80000000
+    _upper_bound: ClassVar[int] = 0x7FFFFFFF
+
+    __slots__ = ()
+
+
+class MP4tvsnBox(MP4IntegerMetadataItemBox):
+    """
+    TV season (:code:`tvsn`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"tvsn"
+    _lower_bound: ClassVar[int] = 0
+    _upper_bound: ClassVar[int] = 0xFFFFFFFF
+
+    __slots__ = ()
 
 
 # class MP4meanBox(SlottedMP4Box):
@@ -2356,10 +2471,6 @@ class MP4CwrtBox(MP4TextMetadataItemBox):
 
 
 # class MP4nameBox(SlottedMP4Box):
-#     pass
-
-
-# class MP4dataBox(SlottedMP4Box):
 #     pass
 
 
