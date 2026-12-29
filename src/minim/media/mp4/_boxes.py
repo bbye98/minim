@@ -164,7 +164,7 @@ class MP4Box(ABC):
         Box length, in bytes.
         """
         return self._payload_length + 8 * (
-            1 + (self._payload_length > 4_294_967_287)
+            1 + (self._payload_length > 0xFFFFFFFF)
         )
 
     @property
@@ -292,7 +292,7 @@ class SlottedMP4Box(MP4Box, register=False):
     @property
     def parent(self) -> MP4Box | None:
         """
-        :bdg-primary:`get` :bdg-secondary-line:`set` Parent MP4 box.
+        :bdg-primary:`get` :bdg-secondary:`set` Parent MP4 box.
         """
         return self._parent
 
@@ -330,7 +330,7 @@ class SlottedMP4Box(MP4Box, register=False):
             )
 
         payload_length = self._payload_length
-        if payload_length > 4_294_967_287:
+        if payload_length > 0xFFFFFFFF:
             return b"".join(
                 (
                     b"\x00\x00\x00\x01",
@@ -455,18 +455,14 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
 
     @payload.setter
     def payload(self, value: MP4Box | OrderedCollection[MP4Box]) -> None:
-        match value:
-            case MP4Box():
-                self._payload = [value]
-            case ORDERED_COLLECTION_TYPES():
-                for idx, pl in enumerate(value):
-                    validate_type(f"payload[{idx}]", pl, MP4Box)
-                self._payload = list(value)
-            case _:
-                raise TypeError(
-                    "`payload` must be an MP4Box object or an ordered "
-                    "collection of MP4Box objects."
-                )
+        value = (
+            list(value)
+            if isinstance(value, ORDERED_COLLECTION_TYPES)
+            else [value]
+        )
+        for idx, pl in enumerate(value):
+            validate_type(f"payload[{idx}]", pl, MP4Box)
+        self._payload = value
 
 
 class MP4dataBox(SlottedMP4Box):
@@ -778,7 +774,7 @@ class MP4freeBox(MP4Box, NULPadding):
         payload = self._payload
         payload_length = self._payload_length
 
-        if payload_length > 4_294_967_287:
+        if payload_length > 0xFFFFFFFF:
             return b"".join(
                 (
                     b"\x00\x00\x00\x01",
@@ -956,19 +952,19 @@ class MP4ftypBox(SlottedMP4Box):
     def compatible_brands(
         self, value: bytes | bytearray | OrderedCollection[bytes | bytearray]
     ) -> None:
-        compatible_brands = (
+        value = (
             list(value)
             if isinstance(value, ORDERED_COLLECTION_TYPES)
             else [value]
         )
-        for idx, brand in enumerate(compatible_brands):
+        for idx, brand in enumerate(value):
             validate_type(f"compatible_brands[{idx}]", brand, bytes)
             if len(brand) != 4:
                 raise ValueError(
                     f"`compatible_brands[{idx}]` must be a 4-byte "
                     "encoded string."
                 )
-        self._compatible_brands = compatible_brands
+        self._compatible_brands = value
 
 
 class MP4ilstBox(MP4ContainerBox):
@@ -1775,6 +1771,8 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
     Metadata item box.
     """
 
+    # https://developer.apple.com/documentation/quicktime-file-format
+    # /well-known_types
     _data_types: ClassVar[range | set[int] | dict[int, Any]]
 
     _is_full: ClassVar[bool] = False
@@ -1805,19 +1803,19 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
         ...
 
     @abstractmethod
-    def _normalize_values(self) -> list[str]:
+    def _normalize_values(self) -> list[bytes | str]:
         """
-        Convert metadata item values to strings.
+        Convert metadata item values to (byte)strings.
 
         Returns
         -------
-        values : list[str]
-            Valid metadata item values as strings.
+        values : list[bytes | str]
+            Valid metadata item values as (byte)strings.
         """
         ...
 
     @property
-    def value(self) -> list[str]:
+    def value(self) -> list[bytes | str]:
         """
         :bdg-primary:`get` :bdg-secondary:`set` Metadata item value.
         """
@@ -1849,6 +1847,7 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
                     data_type=data_type, locale=0, value=val, parent=self
                 )
             data.append(val)
+        self._payload = data
 
 
 class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
@@ -2078,7 +2077,13 @@ class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
         validate_numeric(
             "value", value, int, cls._lower_bound, cls._upper_bound
         )
-        return int(value), 21 if cls._lower_bound < 0 else 22
+
+        signed = cls._lower_bound < 0
+        value = int(value)
+        return value.to_bytes(
+            max(1, (value.bit_length() + (8 if signed else 7)) // 8),
+            signed=signed,
+        ), 21 if signed else 22
 
     def _normalize_values(self) -> list[str]:
         """
@@ -2109,6 +2114,23 @@ class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
 #     _data_types: ClassVar[range] = range(0xFFFFFFFF)
 
 #     __slots__ = ()
+
+#     @classmethod
+#     @abstractmethod
+#     def _prepare_user_value(cls, value: Any, /) -> tuple[bytes, int | None]:
+#         pass
+
+#     @abstractmethod
+#     def _normalize_values(self) -> list[str]:
+#         pass
+
+#     @property
+#     def value(self) -> list[str]:
+#         pass
+
+#     @value.setter
+#     def value(self, value_: Any, /) -> None:
+#         pass
 
 
 # class MP4KeyedMetadataItemBox(MP4MetadataItemBox):
@@ -2371,15 +2393,61 @@ class MP4CwrtBox(MP4TextMetadataItemBox):
     __slots__ = ()
 
 
-# class MP4covrBox(MP4MetadataItemBox):
-#     """
-#     Artwork cover (:code:`covr`) box.
-#     """
+class MP4covrBox(MP4MetadataItemBox):
+    """
+    Artwork cover (:code:`covr`) box.
+    """
 
-#     _fourcc: ClassVar[bytes] = b"covr"
-#     _data_types: ClassVar[set[int]] = {13, 14, 27}
+    _fourcc: ClassVar[bytes] = b"covr"
+    _data_types: ClassVar[set[int]] = {13, 14, 27}
 
-#     __slots__ = ()
+    __slots__ = ()
+
+    @classmethod
+    def _prepare_user_value(cls, value: bytes, /) -> tuple[bytes, int | None]:
+        """
+        Validate and normalize a user-specified image metadata item
+        value.
+
+        Parameters
+        ----------
+        value : bytes; positional-only
+            User-specified image metadata item value.
+
+        Returns
+        -------
+        value : bytes
+            Normalized image metadata item value.
+
+        data_type : int
+            Associated data type of the position metadata item value.
+        """
+        validate_type("value", value, bytes)
+        if value.startswith(b"\xff\xd8\xff"):
+            return bytes, 13
+        elif value.startswith(b"\x89PNG\r\n\x1a\n"):
+            return bytes, 14
+        elif value.startswith(b"BM"):
+            return bytes, 27
+        else:
+            raise ValueError(
+                "MP4 artwork covers must be JPEG, PNG, or BMP images."
+            )
+
+    def _normalize_values(self) -> list[bytes]:
+        """
+        Convert image metadata item values to bytes.
+
+        Returns
+        -------
+        values : list[bytes]
+            Image metadata item values.
+        """
+        return [
+            pl._value
+            for pl in self._payload
+            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
+        ]
 
 
 class MP4cpilBox(MP4IntegerMetadataItemBox):
@@ -2474,10 +2542,6 @@ class MP4tvsnBox(MP4IntegerMetadataItemBox):
 #     pass
 
 
-# class MP4FreeformBox(SlottedMP4Box):
-#     pass
-
-
 class UnknownMP4Box(SlottedMP4Box, register=False):
     """
     Unknown MP4 box.
@@ -2516,7 +2580,7 @@ class UnknownMP4Box(SlottedMP4Box, register=False):
         self._fourcc = fourcc
 
         match payload:
-            case ORDERED_COLLECTION_TYPES():
+            case list() | tuple():
                 for idx, box in enumerate(payload):
                     validate_type(f"box[{idx}]", box, MP4Box)
                 self._payload = list(payload)
