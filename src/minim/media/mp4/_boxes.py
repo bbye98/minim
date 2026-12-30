@@ -260,6 +260,14 @@ class SlottedMP4Box(MP4Box, register=False):
         return obj, box_length, has_extended_header, offset
 
     @property
+    def _parent_string(self) -> str | None:
+        """
+        String representation of parent MP4 box.
+        """
+        if self._parent is not None:
+            return f"<{type(self._parent).__name__}>"
+
+    @property
     def version(self) -> int | None:
         """
         :bdg-primary:`get` :bdg-secondary:`set` Version.
@@ -386,14 +394,9 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
         self.flags = flags
 
     def __repr__(self) -> str:
-        parent_str = (
-            None
-            if self._parent is None
-            else f"<{type(self._parent).__name__}>"
-        )
         return (
             f"{type(self).__name__}(<{len(self._payload)} box(es)>, "
-            f"parent={parent_str})"
+            f"parent={self._parent_string})"
         )
 
     @classmethod
@@ -516,15 +519,10 @@ class MP4dataBox(SlottedMP4Box):
         self._flags = self._version = None
 
     def __repr__(self) -> str:
-        parent_str = (
-            None
-            if self._parent is None
-            else f"<{type(self._parent).__name__}>"
-        )
         return (
             f"{type(self).__name__}(data_type={self._data_type}, "
             f"locale={self._locale}, value=<{len(self._value)} bytes>, "
-            f"parent={parent_str})"
+            f"parent={self._parent_string})"
         )
 
     @classmethod
@@ -698,12 +696,10 @@ class MP4freeBox(MP4Box, NULPadding):
         self.parent = parent
 
     def __repr__(self) -> str:
-        parent_str = (
-            None
-            if self._parent is None
-            else f"<{type(self._parent).__name__}>"
+        return (
+            f"{type(self).__name__}({self._length}, "
+            f"parent={self._parent_string})"
         )
-        return f"{type(self).__name__}({self._length}, parent={parent_str})"
 
     @classmethod
     def _from_stream(
@@ -1121,6 +1117,10 @@ class MP4mdatBox(SlottedMP4Box):
 #     pass
 
 
+# class MP4meanBox(SlottedMP4Box):  # TODO
+#     pass
+
+
 class MP4metaBox(MP4ContainerBox):
     """
     Metadata (:code:`meta`) box.
@@ -1344,11 +1344,6 @@ class MP4mvhdBox(SlottedMP4Box):
         self.next_track_id = next_track_id
 
     def __repr__(self) -> str:
-        parent_str = (
-            None
-            if self._parent is None
-            else f"<{type(self._parent).__name__}>"
-        )
         return (
             f"{type(self).__name__}(version={self.version}, "
             f"flags={self.flags}, "
@@ -1365,7 +1360,7 @@ class MP4mvhdBox(SlottedMP4Box):
             f"selection_duration={self.selection_duration}, "
             f"current_time={self.current_time}, "
             f"next_track_id={self.next_track_id}, "
-            f"parent={parent_str})"
+            f"parent={self._parent_string})"
         )
 
     @classmethod
@@ -1791,6 +1786,10 @@ class MP4mvhdBox(SlottedMP4Box):
             "next_track_id", value, int, lower_bound=1, upper_bound=0xFFFFFFFF
         )
         self._next_track_id = value
+
+
+# class MP4nameBox(SlottedMP4Box):  # TODO
+#     pass
 
 
 # class MP4trakBox(MP4ContainerBox):  # TODO
@@ -2584,14 +2583,6 @@ class MP4tvsnBox(MP4IntegerMetadataItemBox):
     __slots__ = ()
 
 
-# class MP4meanBox(SlottedMP4Box):
-#     pass
-
-
-# class MP4nameBox(SlottedMP4Box):
-#     pass
-
-
 class UnknownMP4Box(SlottedMP4Box, register=False):
     """
     Unknown MP4 box.
@@ -2645,15 +2636,10 @@ class UnknownMP4Box(SlottedMP4Box, register=False):
                 )
 
     def __repr__(self) -> str:
-        parent_str = (
-            None
-            if self._parent is None
-            else f"<{type(self._parent).__name__}>"
-        )
         return (
             f"{type(self).__name__}(fourcc={self._fourcc!r}, "
             f"payload=<{self._payload_length} byte(s)>, "
-            f"parent={parent_str})"
+            f"parent={self._parent_string})"
         )
 
     @classmethod
