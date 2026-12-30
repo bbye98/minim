@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from ...._types import ORDERED_COLLECTION_TYPES
 from ...._utility import (
     copy_docstring,
-    prepare_string,
+    normalize_string,
     validate_country_code,
     validate_type,
     validate_uuids,
@@ -837,14 +837,14 @@ class PlaylistsAPI(TIDALResourceAPI):
             params["countryCode"] = country_code
         payload = {
             "data": {
-                "attributes": {"name": prepare_string("name", name)},
+                "attributes": {"name": normalize_string("name", name)},
                 "type": "playlists",
             }
         }
         attrs = payload["data"]["attributes"]
         if description is not None:
-            attrs["description"] = prepare_string(
-                "description", description, allow_blank=True
+            attrs["description"] = normalize_string(
+                "description", description, allow_empty=True
             )
         if public is not None:
             validate_type("public", public, bool)
@@ -921,10 +921,10 @@ class PlaylistsAPI(TIDALResourceAPI):
         }
         attrs = payload["data"]["attributes"]
         if name is not None:
-            attrs["name"] = prepare_string("name", name)
+            attrs["name"] = normalize_string("name", name)
         if description is not None:
-            attrs["description"] = prepare_string(
-                "description", description, allow_blank=True
+            attrs["description"] = normalize_string(
+                "description", description, allow_empty=True
             )
         if public is not None:
             validate_type("public", public, bool)

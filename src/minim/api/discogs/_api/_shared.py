@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...._utility import prepare_string, validate_number
+from ...._utility import normalize_string, validate_number
 from ..._shared import ResourceAPI
 
 if TYPE_CHECKING:
@@ -98,10 +98,12 @@ class DiscogsResourceAPI(ResourceAPI):
         if params is None:
             params = {}
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["per_page"] = limit
         if page is not None:
-            validate_number("page", page, int, 0)
+            validate_number("page", page, int, lower_bound=0)
             params["page"] = page
         return self._client._request("GET", endpoint, params=params).json()
 
@@ -128,4 +130,4 @@ class DiscogsResourceAPI(ResourceAPI):
                     "`username` must be specified when unauthenticated."
                 ) from None
         else:
-            return prepare_string("username", username)
+            return normalize_string("username", username)

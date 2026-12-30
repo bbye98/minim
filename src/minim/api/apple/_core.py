@@ -6,14 +6,15 @@ from json.decoder import JSONDecodeError
 from typing import TYPE_CHECKING
 
 from ..._utility import (
+    coerce_number,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_country_code,
     validate_locale,
     validate_number,
     validate_type,
 )
-from .._shared import APIClient, ResourceAPI, TTLCache
+from .._shared import APIClient, TTLCache
 
 if TYPE_CHECKING:
     from typing import Any, ClassVar
@@ -628,10 +629,10 @@ class iTunesSearchAPIClient(APIClient):
                     raise ValueError(emsg)
 
                 if arg_name.startswith("bundle"):
-                    _validate = ResourceAPI._validate_numeric
+                    _validate = coerce_number
                     dtype = int
                 else:
-                    _validate = ResourceAPI._validate_type
+                    _validate = validate_type
                     dtype = str
                 for idx, val in enumerate(
                     [arg] if isinstance(arg, int | str) else arg
@@ -653,10 +654,12 @@ class iTunesSearchAPIClient(APIClient):
                 )
             params["entity"] = item_type
         if limit is not None:
-            validate_number("limit", limit, int, 1, 200)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=200
+            )
             params["limit"] = limit
         if order is not None:
-            order = prepare_string("order", order)
+            order = normalize_string("order", order)
             if order != "recent":
                 raise ValueError(
                     f"Invalid ordering mode {order!r}. Valid value: 'recent'."
@@ -1044,7 +1047,7 @@ class iTunesSearchAPIClient(APIClient):
         """
         validate_country_code(country_code)
         params = {
-            "term": prepare_string("query", query),
+            "term": normalize_string("query", query),
             "country": country_code,
         }
         if media_type is None:
@@ -1078,7 +1081,9 @@ class iTunesSearchAPIClient(APIClient):
                 )
             params["attribute"] = search_field
         if limit is not None:
-            validate_number("limit", limit, int, 1, 200)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=200
+            )
             params["limit"] = limit
         if locale is not None:
             validate_locale(locale)
@@ -1089,14 +1094,16 @@ class iTunesSearchAPIClient(APIClient):
                 )
             params["lang"] = locale
         if api_version is not None:
-            validate_number("api_version", api_version, int, 1, 2)
+            validate_number(
+                "api_version", api_version, int, lower_bound=1, upper_bound=2
+            )
             params["version"] = api_version
         if include_explicit is not None:
             validate_type("include_explicit", include_explicit, bool | str)
             if isinstance(include_explicit, bool):
                 params["explicit"] = "Yes" if include_explicit else "No"
             elif (
-                include_explicit := prepare_string(
+                include_explicit := normalize_string(
                     "include_explicit", include_explicit
                 )
             ) in {"yes", "no"}:

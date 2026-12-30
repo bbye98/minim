@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
-from ...._utility import copy_docstring, prepare_barcode
+from ...._utility import copy_docstring, normalize_barcode
 from ..._shared import TTLCache
 from ._shared import TIDALResourceAPI
 from .search import SearchAPI
@@ -1059,9 +1059,9 @@ class AlbumsAPI(TIDALResourceAPI):
         params = {}
         if barcodes is not None:
             if isinstance(barcodes, int | str):
-                barcodes = prepare_barcode(barcodes)
+                barcodes = normalize_barcode(barcodes)
             elif isinstance(barcodes, COLLECTION_TYPES):
-                barcodes = [prepare_barcode(barcode) for barcode in barcodes]
+                barcodes = [normalize_barcode(barcode) for barcode in barcodes]
             else:
                 raise ValueError(
                     "`barcodes` must be an integer, a string, or a "

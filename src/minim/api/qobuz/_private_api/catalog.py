@@ -6,7 +6,7 @@ from ...._types import COLLECTION_TYPES
 from ...._utility import (
     copy_docstring,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -76,7 +76,7 @@ class PrivateCatalogAPI(PrivateQobuzResourceAPI):
         return self._client._request(
             "GET",
             "catalog/count",
-            params={"query": prepare_string("query", query)},
+            params={"query": normalize_string("query", query)},
         ).json()
 
     @TTLCache.cached_method(ttl="daily")
@@ -287,7 +287,7 @@ class PrivateCatalogAPI(PrivateQobuzResourceAPI):
         """
         params = {}
         if item_type is not None:
-            item_type = prepare_string("item_type", item_type).lower()
+            item_type = normalize_string("item_type", item_type).lower()
             if item_type not in self._FEATURED_TYPES:
                 raise ValueError(
                     f"Invalid item type {item_type!r}. Valid values: "

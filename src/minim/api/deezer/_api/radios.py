@@ -259,10 +259,10 @@ class RadiosAPI(DeezerResourceAPI):
         """
         params = {}
         if limit is not None:
-            validate_number("limit", limit, int, 1)
+            validate_number("limit", limit, int, lower_bound=1)
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["index"] = offset
         return self._client._request(
             "GET", "radio/lists", params=params

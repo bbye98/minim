@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 
 from ...._types import PathLike
 from ...._utility import (
+    coerce_number,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -81,7 +81,7 @@ class InventoryAPI(DiscogsResourceAPI):
         if (is_str := isinstance(inventory_csv, str)) or isinstance(
             inventory_csv, bytes
         ):
-            inventory_csv = prepare_string("inventory_csv", inventory_csv)
+            inventory_csv = normalize_string("inventory_csv", inventory_csv)
             if is_str:
                 try:
                     inventory_csv = (
@@ -130,9 +130,9 @@ class InventoryAPI(DiscogsResourceAPI):
                     if value is not None or key in required_fields:
                         match key:
                             case "release_id" | "weight" | "format_quantity":
-                                validate_numeric(key, value, int, 0)
+                                coerce_number(key, value, int, lower_bound=0)
                             case "price":
-                                validate_numeric(key, value, float, 0)
+                                coerce_number(key, value, float, lower_bound=0)
                             case "media_condition":
                                 validate_type(key, value, str)
                                 if value not in self._CONDITIONS:
@@ -326,7 +326,7 @@ class InventoryAPI(DiscogsResourceAPI):
                   }
         """
         self._client._require_authentication("inventory.get_inventory_export")
-        validate_number("export_id", export_id, int, 1)
+        validate_number("export_id", export_id, int, lower_bound=1)
         return self._client._request(
             "GET", f"inventory/export/{export_id}"
         ).json()
@@ -373,7 +373,7 @@ class InventoryAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "inventory.download_inventory_export"
         )
-        validate_number("export_id", export_id, int, 1)
+        validate_number("export_id", export_id, int, lower_bound=1)
         resp = self._client._request(
             "GET", f"inventory/export/{export_id}/download"
         )
@@ -724,7 +724,7 @@ class InventoryAPI(DiscogsResourceAPI):
                   }
         """
         self._client._require_authentication("inventory.get_inventory_upload")
-        validate_number("upload_id", upload_id, int, 1)
+        validate_number("upload_id", upload_id, int, lower_bound=1)
         return self._client._request(
             "GET", f"inventory/upload/{upload_id}"
         ).json()

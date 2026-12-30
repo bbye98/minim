@@ -1,56 +1,122 @@
 from __future__ import annotations
 
-import mmap
+import math
 import re
-import types
 import uuid
-from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from ._types import COLLECTION_TYPES
+from ._types import COLLECTION_TYPES, BytesLike
 
 if TYPE_CHECKING:
+    import types
+    from collections.abc import Callable
     from typing import Any
 
-    from ._types import BytesLike, Collection
+    from ._types import Collection
 
 ASCII_CHARS_REGEX = re.compile("[\x20-\x7e]*$")
-TRANSLATION_TABLES = {"remove_separators": str.maketrans("", "", "‐‒–—―−")}
+REMOVE_SEPARATOR_TABLE = str.maketrans("", "", "‐‒–—―−")
 
 set_obj_attr = object.__setattr__
 
 
-def as_buffer(stream: BytesLike, /) -> memoryview:
+def as_buffer(buffer: BytesLike, /) -> memoryview:
     """
-    Return a :class:`memoryview` of a bytes-like object.
+    Return a view into a bytes-like object.
 
     Parameters
     ----------
-    stream : BytesLike; positional-only
-        Bytes-like object.
+    buffer : BytesLike; positional-only
+        Bytes-like object supporting the buffer protocol.
 
     Returns
     -------
     view : memoryview
-        Buffer interface to the bytes-like object.
+        View into the buffer's contents.
 
     Raises
     ------
     TypeError
-        If `stream` is not a bytes-like object.
+        If `buffer` is not a bytes-like object.
     """
-    if isinstance(stream, memoryview):
-        return stream
+    validate_type("buffer", buffer, BytesLike)
 
-    if isinstance(stream, bytes | bytearray | mmap.mmap):
-        return memoryview(stream)
+    if isinstance(buffer, memoryview):
+        return buffer
 
-    raise TypeError("`stream` must be a bytes-like object.")
+    return memoryview(buffer)
+
+
+def coerce_number(
+    name: str,
+    value: float | bytes | str,
+    data_type: type,
+    /,
+    lower_bound: float | None = None,
+    upper_bound: float | None = None,
+) -> int | float:
+    """
+    Validate a numeric-like value and coerce it to a number.
+
+    Parameters
+    ----------
+    name : str; positional-only
+        Parameter name for the numeric-like value.
+
+    value : int, float, bytes, or str; positional-only
+        Numeric-like value to coerce.
+
+    data_type : type; positional-only
+        Allowed numeric data type.
+
+    lower_bound : int or float; optional
+        Lower bound, inclusive.
+
+    upper_bound : int or float; optional
+        Upper bound, inclusive.
+
+    Returns
+    -------
+    value : int or float
+        Coerced numeric value.
+
+    Raises
+    ------
+    TypeError
+        If `value` is neither a numeric value nor the bytes or string
+        representation of one.
+
+    ValueError
+        If `value` cannot be converted to `data_type` or is outside the
+        specified range.
+    """
+    if isinstance(value, bytes | str):
+        try:
+            value = data_type(value)
+        except (TypeError, OverflowError, ValueError):
+            data_type_str = (
+                data_type.__name__
+                if isinstance(data_type, type)
+                else str(data_type)
+            )
+            raise ValueError(
+                f"`{name}` must be a(n) {data_type_str} or the string "
+                f"representation of one, not {value!r}."
+            ) from None
+
+    validate_number(
+        name,
+        value,
+        data_type,
+        lower_bound=lower_bound,
+        upper_bound=upper_bound,
+    )
+    return value
 
 
 def copy_docstring(
-    source: Callable[..., Any],
+    source: Callable[..., Any], /
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """
     Return a decorator that copies the docstring from one function to
@@ -58,7 +124,7 @@ def copy_docstring(
 
     Parameters
     ----------
-    source : Callable[..., Any]
+    source : Callable[..., Any]; positional-only
         Function whose docstring is to be copied.
 
     Returns
@@ -79,7 +145,7 @@ def join_values(
     values: Any,
     /,
     *,
-    fmt: Callable = repr,
+    fmt: Callable[[Any], str] = repr,
     whitespace: bool = True,
 ) -> str:
     """
@@ -91,7 +157,7 @@ def join_values(
     values : Any; positional-only
         Values to format and concatenate.
 
-    fmt : Callable; keyword-only, default: :code:`repr`
+    fmt : Callable[[Any], str]; keyword-only, default: :code:`repr`
         Formatting function to apply to each value.
 
     whitespace : bool; keyword-only; default: :code:`True`
@@ -108,7 +174,7 @@ def join_values(
     return f",{' ' if whitespace else ''}".join(sorted(map(fmt, values)))
 
 
-def prepare_barcode(barcode: int | str, /) -> str:
+def normalize_barcode(barcode: int | str, /) -> str:
     """
     Validate and normalize a Universal Product Code (UPC) or European
     Article Number (EAN) barcode.
@@ -134,26 +200,27 @@ def prepare_barcode(barcode: int | str, /) -> str:
     barcode = (
         str(barcode)
         if isinstance(barcode, int)
-        else prepare_string(barcode, remove_all_whitespace=True).translate(
-            TRANSLATION_TABLES["remove_separators"]
-        )
+        else normalize_string(
+            "barcode", barcode, remove_all_whitespace=True
+        ).translate(REMOVE_SEPARATOR_TABLE)
     )
-    if not barcode.isdecimal() or len(barcode) not in {12, 13}:
-        raise ValueError(f"{barcode!r} is not a valid UPC or EAN barcode.")
-    return barcode
+    if len(barcode) in (12, 13) and barcode.isascii() and barcode.isdecimal():
+        return barcode
+
+    raise ValueError(f"{barcode!r} is not a valid UPC or EAN barcode.")
 
 
-def prepare_datetime(dt: str | datetime, fmt: str, /) -> str:
+def normalize_datetime(dt: str | datetime, fmt: str, /) -> str:
     """
     Validate, normalize, and stringify a datetime.
 
     Parameters
     ----------
     dt : str or datetime; positional-only
-        Datetime.
+        Datetime or its string representation.
 
     fmt : str; positional-only
-        Format string used to parse or format the datetime.
+        Format string used to parse and/or format the datetime.
 
     Returns
     -------
@@ -170,18 +237,16 @@ def prepare_datetime(dt: str | datetime, fmt: str, /) -> str:
         If `dt` is a string that does not match `fmt` or represents an
         invalid date or time.
     """
+    validate_type("dt", dt, str | datetime)
+    validate_type("fmt", fmt, str)
+
     if isinstance(dt, str):
-        dt = dt.strip()
-        datetime.strptime(dt, fmt)  # noqa: DTZ007
-        return dt
+        return datetime.strptime(dt.strip(), fmt).strftime(fmt)
 
-    if isinstance(dt, datetime):
-        return dt.strftime(fmt)
-
-    raise TypeError("`dt` must be a string or a datetime.datetime object.")
+    return dt.strftime(fmt)
 
 
-def prepare_isrc(isrc: str, /) -> str:
+def normalize_isrc(isrc: str, /) -> str:
     """
     Validate and normalize an International Standard Recording Code
     (ISRC).
@@ -204,17 +269,24 @@ def prepare_isrc(isrc: str, /) -> str:
     ValueError
         If `isrc` is an invalid ISRC.
     """
-    isrc = prepare_string("isrc", isrc, remove_all_whitespace=True).translate(
-        TRANSLATION_TABLES["remove_separators"]
+    isrc = (
+        normalize_string("isrc", isrc, remove_all_whitespace=True)
+        .translate(REMOVE_SEPARATOR_TABLE)
+        .upper()
     )
-    if len(isrc) != 12 or not (
-        isrc[:2].isalpha() and isrc[2:5].isalnum() and isrc[5:].isdecimal()
+    if (
+        len(isrc) == 12
+        and isrc.isascii()
+        and isrc[:2].isalpha()
+        and isrc[2:5].isalnum()
+        and isrc[5:].isdigit()
     ):
-        raise ValueError(f"{isrc!r} is not a valid ISRC.")
-    return isrc
+        return isrc
+
+    raise ValueError(f"{isrc!r} is not a valid ISRC.")
 
 
-def prepare_iswc(iswc: str, /) -> str:
+def normalize_iswc(iswc: str, /) -> str:
     """
     Validate and normalize an International Standard Musical Work Code
     (ISWC).
@@ -237,12 +309,17 @@ def prepare_iswc(iswc: str, /) -> str:
     ValueError
         If `iswc` is an invalid ISWC.
     """
-    iswc = prepare_string("iswc", iswc, remove_all_whitespace=True).translate(
-        TRANSLATION_TABLES["remove_separators"]
+    iswc = (
+        normalize_string("iswc", iswc, remove_all_whitespace=True)
+        .translate(REMOVE_SEPARATOR_TABLE)
+        .upper()
     )
     if (
-        len(iswc) != 11
-        or (
+        len(iswc) == 11
+        and iswc.isascii()
+        and iswc[0] == "T"
+        and iswc[1:].isdigit()
+        and (
             1
             + sum(
                 (index + 1) * int(digit)
@@ -250,17 +327,19 @@ def prepare_iswc(iswc: str, /) -> str:
             )
         )
         % 10
-    ) != int(iswc[-1]):
-        raise ValueError(f"{iswc!r} is not a valid ISWC.")
-    return iswc
+        != int(iswc[-1])
+    ):
+        return iswc
+
+    raise ValueError(f"{iswc!r} is not a valid ISWC.")
 
 
-def prepare_string(
+def normalize_string(
     name: str,
     string: str,
     /,
     *,
-    allow_blank: bool = False,
+    allow_empty: bool = False,
     remove_all_whitespace: bool = False,
 ) -> str:
     """
@@ -272,9 +351,9 @@ def prepare_string(
         Parameter name for the string.
 
     string : str; positional-only
-        String.
+        String to normalize.
 
-    allow_blank : bool; keyword-only; default: :code:`False`
+    allow_empty : bool; keyword-only; default: :code:`False`
         Whether to allow empty strings.
 
     remove_all_whitespace : bool; keyword-only; default: :code:`False`
@@ -293,15 +372,16 @@ def prepare_string(
         If `string` is not a string.
 
     ValueError
-        If `string` is an empty string and :code:`allow_blank=False`.
+        If `string` is an empty string and :code:`allow_empty=False`.
     """
     validate_type(name, string, str)
     string = (
         "".join(string.split()) if remove_all_whitespace else string.strip()
     )
-    if not allow_blank and not len(string):
-        raise ValueError(f"`{name}` cannot be blank.")
-    return string
+    if allow_empty or string:
+        return string
+
+    raise ValueError(f"`{name}` cannot be an empty string.")
 
 
 def validate_country_code(country_code: str, /) -> None:
@@ -324,34 +404,14 @@ def validate_country_code(country_code: str, /) -> None:
         code.
     """
     validate_type("country_code", country_code, str)
-    if len(country_code) != 2 or not country_code.isalpha():
+    if (
+        len(country_code) != 2
+        or not country_code.isascii()
+        or not country_code.isalpha()
+    ):
         raise ValueError(
             f"{country_code!r} is not a valid ISO 3166-1 alpha-2 country code."
         )
-
-
-def validate_key(key: str, /) -> None:
-    """
-    Validate the format of a musical key.
-
-    Parameters
-    ----------
-    key : str; positional-only
-        Musical key.
-
-    Raises
-    ------
-    ValueError
-        If `key` is not a valid musical key.
-    """
-    validate_type("key", key, str)
-    if key != "o" and (
-        not 2 <= len(key) <= 3
-        or key[0] not in "ABCDEFG"
-        or key[1] not in "b#"
-        or (len(key) == 3 and key[2] != "m")
-    ):
-        raise ValueError(f"{key!r} is not a valid musical key.")
 
 
 def validate_iso_8859_1_string(name: str, value: bytes | str, /) -> None:
@@ -374,9 +434,14 @@ def validate_iso_8859_1_string(name: str, value: bytes | str, /) -> None:
     ValueError
         If `value` does not contain only ISO-8859-1 characters.
     """
-    validate_type("value", value, bytes | str)
-    if value and any(ord(char) > 255 for char in value):
-        raise ValueError(f"`{name}` can contain only ISO-8859-1 characters.")
+    validate_type(name, value, bytes | str)
+    if isinstance(value, str):
+        try:
+            value.encode("iso-8859-1")
+        except UnicodeEncodeError:
+            raise ValueError(
+                f"`{name}` can contain only ISO-8859-1 characters."
+            ) from None
 
 
 def validate_language_code(language_code: str, /, *, length: int = 2) -> None:
@@ -392,6 +457,8 @@ def validate_language_code(language_code: str, /, *, length: int = 2) -> None:
     length : int; keyword-only; default: :code:`2`
         Expected length of the language code.
 
+        **Valid values**: :code:`2`, :code:`3`.
+
     Raises
     ------
     TypeError
@@ -401,7 +468,12 @@ def validate_language_code(language_code: str, /, *, length: int = 2) -> None:
         If `language_code` is not a valid ISO 639 language code.
     """
     validate_type("language_code", language_code, str)
-    if len(language_code) != length or not language_code.isalpha():
+    validate_number("length", length, int, lower_bound=2, upper_bound=3)
+    if (
+        len(language_code) != length
+        or not language_code.isascii()
+        or not language_code.isalpha()
+    ):
         raise ValueError(
             f"{language_code!r} is not a valid ISO 639 language code."
         )
@@ -428,8 +500,9 @@ def validate_locale(locale: str, /) -> None:
     validate_type("locale", locale, str)
     if (
         len(locale) != 5
-        or not locale[:2].isalpha()
+        or not locale.isascii()
         or locale[2] != "_"
+        or not locale[:2].isalpha()
         or not locale[3:].isalpha()
     ):
         raise ValueError(
@@ -437,6 +510,33 @@ def validate_locale(locale: str, /) -> None:
             "of an ISO 639-1 language code and an ISO 3166-1 alpha-2 "
             "country code joined by an underscore."
         )
+
+
+def validate_musical_key(key: str, /) -> None:
+    """
+    Validate the format of a musical key.
+
+    Parameters
+    ----------
+    key : str; positional-only
+        Musical key.
+
+    Raises
+    ------
+    TypeError
+        If `key` is not a string.
+
+    ValueError
+        If `key` is not a valid musical key.
+    """
+    validate_type("key", key, str)
+    if key != "o" and (
+        not 2 <= len(key) <= 3
+        or key[0] not in "ABCDEFG"
+        or key[1] not in "b#"
+        or (len(key) == 3 and key[2] != "m")
+    ):
+        raise ValueError(f"{key!r} is not a valid musical key.")
 
 
 def validate_number(
@@ -475,75 +575,10 @@ def validate_number(
     ValueError
         If `value` is outside the specified range.
     """
-    if not isinstance(value, data_type):
-        data_type_str = (
-            data_type.__name__
-            if isinstance(data_type, type)
-            else str(data_type)
-        )
-        raise TypeError(
-            f"`{name}` must be a(n) {data_type_str}, not a(n) "
-            f"{type(value).__name__}."
-        )
-
+    validate_type(name, value, data_type)
     validate_range(
         name, value, lower_bound=lower_bound, upper_bound=upper_bound
     )
-
-
-def validate_numeric(
-    name: str,
-    value: float | bytes | str,
-    data_type: type,
-    /,
-    lower_bound: float | None = None,
-    upper_bound: float | None = None,
-) -> None:
-    """
-    Validate the value of a variable containing a numeric-like value.
-
-    Parameters
-    ----------
-    name : str; positional-only
-        Variable name.
-
-    value : int, float, bytes, or str; positional-only
-        Variable value.
-
-    data_type : type; positional-only
-        Allowed numeric data type.
-
-    lower_bound : int or float; optional
-        Lower bound, inclusive.
-
-    upper_bound : int or float; optional
-        Upper bound, inclusive.
-
-    Raises
-    ------
-    TypeError
-        If `value` is neither a numeric value nor the bytes or string
-        representation of one.
-
-    ValueError
-        If `value` cannot be converted to `data_type` or is outside the
-        specified range.
-    """
-    if isinstance(value, bytes | str):
-        try:
-            value = data_type(value)
-        except (TypeError, ValueError):
-            data_type_str = (
-                data_type.__name__
-                if isinstance(data_type, type)
-                else str(data_type)
-            )
-            raise ValueError(
-                f"`{name}` must be a(n) {data_type_str} or its numeric "
-                f"string representation, not {value!r}."
-            ) from None
-
-    validate_number(name, value, data_type, lower_bound, upper_bound)
 
 
 def validate_range(
@@ -554,7 +589,7 @@ def validate_range(
     upper_bound: float | None = None,
 ) -> None:
     """
-    Validate the value of a numeric variable.
+    Validate that a numeric value is within the specified bounds.
 
     Parameters
     ----------
@@ -575,6 +610,9 @@ def validate_range(
     ValueError
         If `value` is outside the specified range.
     """
+    if isinstance(value, float) and math.isnan(value):
+        raise ValueError(f"`{name}` cannot be NaN.")
+
     has_lower_bound = lower_bound is not None
     has_upper_bound = upper_bound is not None
     if (
@@ -655,5 +693,6 @@ def validate_uuids(uuids: str | Collection[str], /) -> None:
             validate_uuids(uuid_)
     else:
         raise TypeError(
-            "UUIDs must be provided as a string or a collection of strings."
+            "`uuids` must be one or more strings, not a(n) "
+            f"{type(uuids).__name__}."
         )

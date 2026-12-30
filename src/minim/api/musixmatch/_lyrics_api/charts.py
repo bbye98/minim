@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from ...._utility import (
     join_values,
-    prepare_string,
+    normalize_string,
     validate_country_code,
     validate_number,
     validate_type,
@@ -189,7 +189,7 @@ class ChartsAPI(MusixmatchResourceAPI):
         """
         params = {}
         if chart_name is not None:
-            chart_name = prepare_string("chart_name", chart_name).lower()
+            chart_name = normalize_string("chart_name", chart_name).lower()
             if chart_name not in self._CHART_NAMES:
                 raise ValueError(
                     f"Invalid chart {chart_name}. "
@@ -203,10 +203,12 @@ class ChartsAPI(MusixmatchResourceAPI):
             validate_type("has_lyrics", has_lyrics, bool)
             params["f_has_lyrics"] = int(has_lyrics)
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["page_size"] = limit
         if page is not None:
-            validate_number("page", page, int, 1)
+            validate_number("page", page, int, lower_bound=1)
             params["page"] = page
         return self._client._request(
             "GET", "chart.tracks.get", params=params
@@ -318,10 +320,12 @@ class ChartsAPI(MusixmatchResourceAPI):
             validate_country_code(country_code)
             params["country"] = country_code
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["page_size"] = limit
         if page is not None:
-            validate_number("page", page, int, 1)
+            validate_number("page", page, int, lower_bound=1)
             params["page"] = page
         return self._client._request(
             "GET", "chart.artists.get", params=params

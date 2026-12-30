@@ -1092,7 +1092,7 @@ class TracksAPI(SpotifyResourceAPI):
             self._client.markets._validate_market(country_code)
             params["market"] = country_code
         if limit is not None:
-            validate_number("limit", limit, int, 1, 50)
+            validate_number("limit", limit, int, lower_bound=1, upper_bound=50)
             params["limit"] = limit
 
         n_seeds = self._parse_seeds(

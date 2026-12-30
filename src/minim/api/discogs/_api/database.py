@@ -3,11 +3,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._utility import (
+    coerce_number,
     join_values,
-    prepare_barcode,
-    prepare_string,
+    normalize_barcode,
+    normalize_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -229,10 +229,10 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "year": <int>
                   }
         """
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         params = {}
         if currency is not None:
-            currency = prepare_string("currency", currency).upper()
+            currency = normalize_string("currency", currency).upper()
             if currency not in self._CURRENCIES:
                 raise ValueError(
                     f"Invalid currency {currency!r}. "
@@ -282,7 +282,7 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "username": <str>
                   }
         """
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "GET",
             f"releases/{release_id}/rating/{self._resolve_username(username)}",
@@ -348,8 +348,8 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "username": <str>
                   }
         """
-        validate_numeric("release_id", release_id, int, 1)
-        validate_number("rating", rating, int, 0, 5)
+        coerce_number("release_id", release_id, int, lower_bound=1)
+        validate_number("rating", rating, int, lower_bound=0, upper_bound=5)
         if rating:
             return self._client._request(
                 "PUT",
@@ -390,7 +390,7 @@ class DatabaseAPI(DiscogsResourceAPI):
 
             **Example**: :code:`"memory"`.
         """
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         self._client._request(
             "DELETE",
             f"releases/{release_id}/rating/{self._resolve_username(username)}",
@@ -431,7 +431,7 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "release_id": <int>
                   }
         """
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "GET", f"releases/{release_id}/rating"
         ).json()
@@ -460,7 +460,7 @@ class DatabaseAPI(DiscogsResourceAPI):
             **Sample response**:
             :code:`{"num_have": <int>, "num_want": <int>}`.
         """
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "GET", f"releases/{release_id}/stats"
         ).json()
@@ -546,7 +546,7 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "year": <int>
                   }
         """
-        validate_numeric("master_id", master_id, int, 1)
+        coerce_number("master_id", master_id, int, lower_bound=1)
         return self._client._request("GET", f"masters/{master_id}").json()
 
     @TTLCache.cached_method(ttl="popularity")
@@ -695,21 +695,23 @@ class DatabaseAPI(DiscogsResourceAPI):
                     ]
                   }
         """
-        validate_numeric("master_id", master_id, int, 1)
+        coerce_number("master_id", master_id, int, lower_bound=1)
         params = {}
         if label is not None:
-            params["label"] = prepare_string("label", label)
+            params["label"] = normalize_string("label", label)
         if release_country is not None:
-            params["country"] = prepare_string(
+            params["country"] = normalize_string(
                 "release_country", release_country
             )
         if release_format is not None:
-            params["format"] = prepare_string("release_format", release_format)
+            params["format"] = normalize_string(
+                "release_format", release_format
+            )
         if release_year is not None:
-            validate_numeric("release_year", release_year, int, 0)
+            coerce_number("release_year", release_year, int, lower_bound=0)
             params["year"] = str(release_year)
         if sort_by is not None:
-            sort_by = prepare_string("sort_by", sort_by).lower()
+            sort_by = normalize_string("sort_by", sort_by).lower()
             if sort_by not in self._RELEASE_SORT_FIELDS:
                 raise ValueError(
                     f"Invalid sort field {sort_by!r}. Valid values: "
@@ -780,7 +782,7 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "urls": <list[str]>
                   }
         """
-        validate_numeric("artist_id", artist_id, int, 1)
+        coerce_number("artist_id", artist_id, int, lower_bound=1)
         return self._client._request("GET", f"artists/{artist_id}").json()
 
     @TTLCache.cached_method(ttl="daily")
@@ -878,10 +880,10 @@ class DatabaseAPI(DiscogsResourceAPI):
                     ]
                   }
         """
-        validate_numeric("artist_id", artist_id, int, 1)
+        coerce_number("artist_id", artist_id, int, lower_bound=1)
         params = {}
         if sort_by is not None:
-            sort_by = prepare_string("sort_by", sort_by).lower()
+            sort_by = normalize_string("sort_by", sort_by).lower()
             if sort_by not in self._ARTIST_SORT_FIELDS:
                 raise ValueError(
                     f"Invalid sort field {sort_by!r}. Valid values: "
@@ -956,7 +958,7 @@ class DatabaseAPI(DiscogsResourceAPI):
                     "urls": <list[str]>
                   }
         """
-        validate_number("label_id", label_id, int, 1)
+        validate_number("label_id", label_id, int, lower_bound=1)
         return self._client._request("GET", f"labels/{label_id}").json()
 
     @TTLCache.cached_method(ttl="popularity")
@@ -1243,9 +1245,9 @@ class DatabaseAPI(DiscogsResourceAPI):
         self._client._require_authentication("database.search")
         params = {}
         if query is not None:
-            params["query"] = prepare_string("query", query)
+            params["query"] = normalize_string("query", query)
         if resource_type is not None:
-            resource_type = prepare_string(
+            resource_type = normalize_string(
                 "resource_type", resource_type
             ).lower()
             if resource_type not in self._SEARCH_RESOURCE_TYPES:
@@ -1255,42 +1257,48 @@ class DatabaseAPI(DiscogsResourceAPI):
                 )
             params["type"] = resource_type
         if title is not None:
-            params["title"] = prepare_string("title", title)
+            params["title"] = normalize_string("title", title)
         if release is not None:
-            params["release_title"] = prepare_string("release", release)
+            params["release_title"] = normalize_string("release", release)
         if artist is not None:
-            params["artist"] = prepare_string("artist", artist)
+            params["artist"] = normalize_string("artist", artist)
         if artist_variation is not None:
-            params["artist_variation"] = prepare_string(
+            params["artist_variation"] = normalize_string(
                 "artist_variation", artist_variation
             )
         if track is not None:
-            params["track"] = prepare_string("track", track)
+            params["track"] = normalize_string("track", track)
         if credit is not None:
-            params["credit"] = prepare_string("credit", credit)
+            params["credit"] = normalize_string("credit", credit)
         if label is not None:
-            params["label"] = prepare_string("label", label)
+            params["label"] = normalize_string("label", label)
         if genre is not None:
-            params["genre"] = prepare_string("genre", genre)
+            params["genre"] = normalize_string("genre", genre)
         if style is not None:
-            params["style"] = prepare_string("style", style)
+            params["style"] = normalize_string("style", style)
         if release_country is not None:
-            params["country"] = prepare_string(
+            params["country"] = normalize_string(
                 "release_country", release_country
             )
         if release_format is not None:
-            params["format"] = prepare_string("release_format", release_format)
+            params["format"] = normalize_string(
+                "release_format", release_format
+            )
         if release_year is not None:
-            validate_numeric("release_year", release_year, int, 0)
+            coerce_number("release_year", release_year, int, lower_bound=0)
             params["year"] = str(release_year)
         if catalog_number is not None:
-            params["catno"] = prepare_string("catalog_number", catalog_number)
+            params["catno"] = normalize_string(
+                "catalog_number", catalog_number
+            )
         if barcode is not None:
-            params["barcode"] = prepare_barcode("barcode", barcode)
+            params["barcode"] = normalize_barcode(barcode)
         if submitter is not None:
-            params["submitter"] = prepare_string("submitter", submitter)
+            params["submitter"] = normalize_string("submitter", submitter)
         if contributor is not None:
-            params["contributor"] = prepare_string("contributor", contributor)
+            params["contributor"] = normalize_string(
+                "contributor", contributor
+            )
         return self._get_paginated_resources(
             "database/search", limit=limit, page=page, params=params
         )

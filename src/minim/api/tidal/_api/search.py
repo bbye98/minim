@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...._utility import prepare_string
+from ...._utility import normalize_string
 from ..._shared import TTLCache
 from ._shared import TIDALResourceAPI
 
@@ -466,7 +466,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resources(
             "searchSuggestions",
-            prepare_string("query", query),
+            normalize_string("query", query),
             country_code=country_code,
             include_explicit=include_explicit,
             expand=expand,
@@ -884,7 +884,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchSuggestions",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "directHits",
             country_code=country_code,
             include_explicit=include_explicit,
@@ -1402,7 +1402,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resources(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             country_code=country_code,
             include_explicit=include_explicit,
             expand=expand,
@@ -1560,7 +1560,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "albums",
             country_code=country_code,
             include_explicit=include_explicit,
@@ -1729,7 +1729,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "artists",
             country_code=country_code,
             include_explicit=include_explicit,
@@ -1860,7 +1860,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "playlists",
             country_code=country_code,
             include_explicit=include_explicit,
@@ -2293,7 +2293,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "topHits",
             country_code=country_code,
             include_explicit=include_explicit,
@@ -2471,7 +2471,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "tracks",
             country_code=country_code,
             include_explicit=include_explicit,
@@ -2607,7 +2607,7 @@ class SearchAPI(TIDALResourceAPI):
         """
         return self._get_resource_relationship(
             "searchResults",
-            prepare_string("query", query),
+            normalize_string("query", query),
             "videos",
             country_code=country_code,
             include_explicit=include_explicit,

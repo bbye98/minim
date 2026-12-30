@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from ...._utility import (
     join_values,
-    prepare_string,
+    normalize_string,
     validate_number,
     validate_type,
 )
@@ -103,7 +103,7 @@ class SearchAPI(DeezerResourceAPI):
         if resource_type is not None:
             endpoint += f"/{resource_type}"
         if query is not None:
-            params = {"q": prepare_string("query", query)}
+            params = {"q": normalize_string("query", query)}
         elif resource_type == "history":
             params = {}
         else:
@@ -113,10 +113,10 @@ class SearchAPI(DeezerResourceAPI):
             if strict:
                 params["strict"] = "on"
         if limit is not None:
-            validate_number("limit", limit, int, 1)
+            validate_number("limit", limit, int, lower_bound=1)
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["index"] = offset
         if sort_by is not None:
             sort_by = sort_by.strip().upper()

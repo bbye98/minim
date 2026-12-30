@@ -10,7 +10,7 @@ import httpx
 from ...._utility import (
     copy_docstring,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -336,7 +336,7 @@ class PrivateVideosAPI(PrivateTIDALResourceAPI):
         """
         self._client._require_subscription("videos.get_video_media_info")
         self._validate_tidal_ids(video_id, recursive=False)
-        quality = prepare_string("quality", quality).upper()
+        quality = normalize_string("quality", quality).upper()
         if quality not in self._VIDEO_QUALITIES:
             raise ValueError(
                 f"Invalid video quality {quality!r}. Valid values: "

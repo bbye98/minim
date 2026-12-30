@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
-from ...._utility import copy_docstring, prepare_string
+from ...._utility import copy_docstring, normalize_string
 from ..._shared import TTLCache
 from ._shared import TIDALResourceAPI
 from .search import SearchAPI
@@ -1009,7 +1009,7 @@ class ArtistsAPI(TIDALResourceAPI):
         if handles is not None:
             if isinstance(handles, COLLECTION_TYPES):
                 handles = [
-                    prepare_string(f"handles[{idx}]", handle)
+                    normalize_string(f"handles[{idx}]", handle)
                     for idx, handle in enumerate(handles)
                 ]
             elif not isinstance(handles, str):

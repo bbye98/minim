@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._utility import (
+    coerce_number,
     copy_docstring,
-    prepare_string,
+    normalize_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -136,7 +136,7 @@ class ArtistsAPI(MusixmatchResourceAPI):
                     }
                   }
         """
-        validate_numeric("artist_id", artist_id, int)
+        coerce_number("artist_id", artist_id, int)
         return self._client._request(
             "GET", "artist.get", params={"artist_id": artist_id}
         ).json()
@@ -231,7 +231,7 @@ class ArtistsAPI(MusixmatchResourceAPI):
                     }
                   }
         """
-        validate_numeric("artist_id", artist_id, int)
+        coerce_number("artist_id", artist_id, int)
         params = {"artist_id": artist_id}
         if group_by_album_name is not None:
             validate_type("group_by_album_name", group_by_album_name, bool)
@@ -243,10 +243,12 @@ class ArtistsAPI(MusixmatchResourceAPI):
             )
             params["s_release_date"] = release_date_sort_order
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["page_size"] = limit
         if page is not None:
-            validate_number("page", page, int, 1)
+            validate_number("page", page, int, lower_bound=1)
             params["page"] = page
         return self._client._request(
             "GET", "artist.albums.get", params=params
@@ -390,15 +392,17 @@ class ArtistsAPI(MusixmatchResourceAPI):
         """
         params = {}
         if artist_query is not None:
-            params["q_artist"] = prepare_string("artist_query", artist_query)
+            params["q_artist"] = normalize_string("artist_query", artist_query)
         if artist_id is not None:
-            validate_numeric("artist_id", artist_id, int)
+            coerce_number("artist_id", artist_id, int)
             params["f_artist_id"] = artist_id
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["page_size"] = limit
         if page is not None:
-            validate_number("page", page, int, 1)
+            validate_number("page", page, int, lower_bound=1)
             params["page"] = page
         return self._client._request(
             "GET", "artist.search", params=params

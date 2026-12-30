@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from ...._utility import (
     join_values,
-    prepare_string,
+    normalize_string,
     validate_country_code,
     validate_number,
     validate_type,
@@ -114,10 +114,12 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
             user_id = self._client._resolve_user_identifier()
         params = {}
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["offset"] = offset
         return self._client._request(
             "GET", f"v1/users/{user_id}/blocks/{resource_type}", params=params
@@ -243,10 +245,12 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
         params = {}
         self._client._resolve_country_code(country_code, params)
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["offset"] = offset
         if sort_by is not None:
             if sort_by not in self._SORT_FIELDS:
@@ -317,7 +321,7 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
             )
         }
         if on_missing is not None:
-            on_missing = prepare_string("on_missing", on_missing).upper()
+            on_missing = normalize_string("on_missing", on_missing).upper()
             if on_missing not in {"FAIL", "SKIP"}:
                 raise ValueError(
                     f"Invalid behavior {on_missing!r} for missing "
@@ -405,9 +409,9 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
             user_id = self._client._resolve_user_identifier()
         params = {}
         if cursor is not None:
-            params["cursor"] = prepare_string("cursor", cursor)
+            params["cursor"] = normalize_string("cursor", cursor)
         if limit is not None:
-            validate_number("limit", limit, int, 1, 50)
+            validate_number("limit", limit, int, lower_bound=1, upper_bound=50)
             params["limit"] = limit
         return self._client._request(
             f"v2/{resource_type}/{user_id}/{relationship}", params=params
@@ -486,13 +490,13 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
             Page of TIDAL metadata for the playlist folders and/or
             playlists in the current user's collection.
         """
-        validate_number("limit", limit, int, 1, 50)
+        validate_number("limit", limit, int, lower_bound=1, upper_bound=50)
         if params is None:
             params = {"limit": limit}
         else:
             params["limit"] = limit
         if cursor is not None:
-            params["cursor"] = prepare_string("cursor", cursor)
+            params["cursor"] = normalize_string("cursor", cursor)
         if playlist_types is not None:
             self._client.playlists._validate_types(playlist_types)
             params["includeOnly"] = playlist_types
@@ -583,10 +587,12 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
         params = {}
         self._client._resolve_country_code(country_code, params)
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["offset"] = offset
         if sort_by is not None:
             if sort_by not in self._SORT_FIELDS:
@@ -1681,10 +1687,10 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
                   }
         """
         self._client._require_authentication("users.get_my_followed_mixes")
-        validate_number("limit", limit, int, 1, 50)
+        validate_number("limit", limit, int, lower_bound=1, upper_bound=50)
         params = {"limit": limit}
         if cursor is not None:
-            params["cursor"] = prepare_string("cursor", cursor)
+            params["cursor"] = normalize_string("cursor", cursor)
         if sort_by is not None:
             if sort_by not in self._SORT_FIELDS:
                 raise ValueError(
@@ -1735,10 +1741,10 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
             :code:`{"content": <list[str]>, "cursor": <str>}`
         """
         self._client._require_authentication("users.get_my_followed_mix_ids")
-        validate_number("limit", limit, int, 1, 50)
+        validate_number("limit", limit, int, lower_bound=1, upper_bound=50)
         params = {"limit": limit}
         if cursor is not None:
-            params["cursor"] = prepare_string("cursor", cursor)
+            params["cursor"] = normalize_string("cursor", cursor)
         return self._client._request(
             "GET", "v2/favorites/mixes/ids", params=params
         ).json()
@@ -1784,7 +1790,7 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
         self._client._require_authentication("users.follow_mixes")
         data = {"mixIds": self._prepare_mix_ids(mix_ids)}
         if on_missing is not None:
-            on_missing = prepare_string("on_missing", on_missing).upper()
+            on_missing = normalize_string("on_missing", on_missing).upper()
             if on_missing not in {"FAIL", "SKIP"}:
                 raise ValueError(
                     f"Invalid behavior {on_missing!r} for missing "
@@ -2024,7 +2030,9 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
         """
         self._client._require_authentication("users.follow_playlists")
         params = {"uuids": self._prepare_uuids("playlist", playlist_uuids)}
-        validate_number("api_version", api_version, int, 1, 2)
+        validate_number(
+            "api_version", api_version, int, lower_bound=1, upper_bound=2
+        )
         if api_version == 1:
             if user_id is None:
                 user_id = self._client._resolve_user_identifier()
@@ -2101,7 +2109,9 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
               endpoint.
         """
         self._client._require_authentication("users.unfollow_playlists")
-        validate_number("api_version", api_version, int, 1, 2)
+        validate_number(
+            "api_version", api_version, int, lower_bound=1, upper_bound=2
+        )
         if api_version == 1:
             if user_id is None:
                 user_id = self._client._resolve_user_identifier()
@@ -3277,10 +3287,12 @@ class PrivateUsersAPI(PrivateTIDALResourceAPI):
         self._client._require_authentication("playlists.get_my_blocked_users")
         params = {}
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["offset"] = offset
         return self._client._request(
             "GET", "v2/profiles/blocked-profiles", params=params

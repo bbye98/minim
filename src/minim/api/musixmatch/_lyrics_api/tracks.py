@@ -3,14 +3,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._utility import (
+    coerce_number,
     copy_docstring,
     join_values,
-    prepare_datetime,
-    prepare_isrc,
-    prepare_string,
+    normalize_datetime,
+    normalize_isrc,
+    normalize_string,
     validate_language_code,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -80,13 +80,13 @@ class TracksAPI(MusixmatchResourceAPI):
         """
         _params = {}
         if track_id is not None:
-            validate_numeric("track_id", track_id, int)
+            coerce_number("track_id", track_id, int)
             _params["track_id"] = track_id
         if common_track_id is not None:
-            validate_numeric("common_track_id", common_track_id, int)
+            coerce_number("common_track_id", common_track_id, int)
             _params["commontrack_id"] = common_track_id
         if isrc is not None:
-            _params["track_isrc"] = prepare_isrc(isrc)
+            _params["track_isrc"] = normalize_isrc(isrc)
         if not _params:
             raise ValueError(
                 "At least one of `track_id'`, `common_track_id`, or `isrc` "
@@ -509,7 +509,7 @@ class TracksAPI(MusixmatchResourceAPI):
         self._client._require_api_key("tracks.get_track_subtitles")
         params = {}
         if format is not None:
-            format = prepare_string("format", format).lower()
+            format = normalize_string("format", format).lower()
             if format not in self._SUBTITLE_FORMATS:
                 raise ValueError(
                     f"Invalid subtitle format {format!r}. Valid "
@@ -517,11 +517,14 @@ class TracksAPI(MusixmatchResourceAPI):
                 )
             params["subtitle_format"] = format
         if duration is not None:
-            validate_numeric("duration", duration, int, 0)
+            coerce_number("duration", duration, int, lower_bound=0)
             params["f_subtitle_length"] = duration
             if max_duration_deviation is not None:
-                validate_numeric(
-                    "max_duration_deviation", max_duration_deviation, int, 0
+                coerce_number(
+                    "max_duration_deviation",
+                    max_duration_deviation,
+                    int,
+                    lower_bound=0,
                 )
                 params["f_subtitle_length_max_deviation"] = (
                     max_duration_deviation
@@ -633,11 +636,14 @@ class TracksAPI(MusixmatchResourceAPI):
         self._client._require_api_key("tracks.get_track_rich_sync_lyrics")
         params = {}
         if duration is not None:
-            validate_numeric("duration", duration, int, 0)
+            coerce_number("duration", duration, int, lower_bound=0)
             params["f_richsync_length"] = duration
         if max_duration_deviation is not None:
-            validate_numeric(
-                "max_duration_deviation", max_duration_deviation, int, 0
+            coerce_number(
+                "max_duration_deviation",
+                max_duration_deviation,
+                int,
+                lower_bound=0,
             )
             params["f_richsync_length_max_deviation"] = max_duration_deviation
         return self._get_track_resource(
@@ -849,8 +855,12 @@ class TracksAPI(MusixmatchResourceAPI):
             validate_language_code(language)
             params["selected_language"] = language
         if min_translation_ratio is not None:
-            validate_numeric(
-                "min_translation_ratio", min_translation_ratio, float, 0.0, 1.0
+            coerce_number(
+                "min_translation_ratio",
+                min_translation_ratio,
+                float,
+                lower_bound=0,
+                upper_bound=1,
             )
             params["min_completed"] = min_translation_ratio
         return self._get_track_resource(
@@ -984,16 +994,23 @@ class TracksAPI(MusixmatchResourceAPI):
             validate_language_code(language)
             params["selected_language"] = language
         if min_translation_ratio is not None:
-            validate_numeric(
-                "min_translation_ratio", min_translation_ratio, float, 0.0, 1.0
+            coerce_number(
+                "min_translation_ratio",
+                min_translation_ratio,
+                float,
+                lower_bound=0,
+                upper_bound=1,
             )
             params["min_completed"] = min_translation_ratio
         if duration is not None:
-            validate_numeric("duration", duration, int, 0)
+            coerce_number("duration", duration, int, lower_bound=0)
             params["f_subtitle_length"] = duration
             if max_duration_deviation is not None:
-                validate_numeric(
-                    "max_duration_deviation", max_duration_deviation, int, 0
+                coerce_number(
+                    "max_duration_deviation",
+                    max_duration_deviation,
+                    int,
+                    lower_bound=0,
                 )
                 params["f_subtitle_length_max_deviation"] = (
                     max_duration_deviation
@@ -1188,24 +1205,24 @@ class TracksAPI(MusixmatchResourceAPI):
         """
         params = {}
         if query is not None:
-            params["q"] = prepare_string("query", query)
+            params["q"] = normalize_string("query", query)
         if artist_query is not None:
-            params["q_artist"] = prepare_string("artist_query", artist_query)
+            params["q_artist"] = normalize_string("artist_query", artist_query)
         if lyrics_query is not None:
-            params["q_lyrics"] = prepare_string("lyrics_query", lyrics_query)
+            params["q_lyrics"] = normalize_string("lyrics_query", lyrics_query)
         if track_query is not None:
-            params["q_track"] = prepare_string("track_query", track_query)
+            params["q_track"] = normalize_string("track_query", track_query)
         if track_artist_query is not None:
-            params["q_track_artist"] = prepare_string(
+            params["q_track_artist"] = normalize_string(
                 "track_artist_query", track_artist_query
             )
         if writer_query is not None:
-            params["q_writer"] = prepare_string("writer_query", writer_query)
+            params["q_writer"] = normalize_string("writer_query", writer_query)
         if artist_id is not None:
-            validate_numeric("artist_id", artist_id, int)
+            coerce_number("artist_id", artist_id, int)
             params["f_artist_id"] = artist_id
         if genre_id is not None:
-            validate_numeric("genre_id", genre_id, int)
+            coerce_number("genre_id", genre_id, int)
             params["f_music_genre_id"] = genre_id
         if language is not None:
             validate_language_code(language)
@@ -1214,11 +1231,11 @@ class TracksAPI(MusixmatchResourceAPI):
             validate_type("has_lyrics", has_lyrics, bool)
             params["f_has_lyrics"] = int(has_lyrics)
         if released_after is not None:
-            params["f_first_release_date_min"] = prepare_datetime(
+            params["f_first_release_date_min"] = normalize_datetime(
                 released_after, "%Y%m%d"
             )
         if released_before is not None:
-            params["f_first_release_date_max"] = prepare_datetime(
+            params["f_first_release_date_max"] = normalize_datetime(
                 released_before, "%Y%m%d"
             )
         if artist_popularity_sort_order is not None:
@@ -1232,10 +1249,12 @@ class TracksAPI(MusixmatchResourceAPI):
             )
             params["s_track_rating"] = track_popularity_sort_order
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["page_size"] = limit
         if page is not None:
-            validate_number("page", page, int, 1)
+            validate_number("page", page, int, lower_bound=1)
             params["page"] = page
         return self._client._request(
             "GET", "track.search", params=params

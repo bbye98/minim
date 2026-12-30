@@ -4,15 +4,15 @@ import copy
 from typing import TYPE_CHECKING
 
 from ...._utility import (
+    coerce_number,
     copy_docstring,
     join_values,
-    prepare_datetime,
-    prepare_isrc,
-    prepare_iswc,
-    prepare_string,
+    normalize_datetime,
+    normalize_isrc,
+    normalize_iswc,
+    normalize_string,
     validate_country_code,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -83,14 +83,16 @@ class EnterpriseAPI(MusixmatchResourceAPI):
                 match attr_key:
                     # data.owners.(publisher|writer).name
                     case "name":
-                        rightsholder[attr_key] = prepare_string(
+                        rightsholder[attr_key] = normalize_string(
                             attr_name, attr_val
                         )
                         required_keys.remove(attr_key)
 
                     # data.owners.(publisher|writer).controlled
                     case "controlled":
-                        attr_val = prepare_string(attr_name, attr_val).upper()
+                        attr_val = normalize_string(
+                            attr_name, attr_val
+                        ).upper()
                         if attr_val not in "NY":
                             raise ValueError(
                                 f"`{attr_name}` must be either 'Y' or 'N'."
@@ -100,22 +102,22 @@ class EnterpriseAPI(MusixmatchResourceAPI):
 
                     # data.owners.(publisher|writer).identifier
                     case "identifier":
-                        rightsholder[attr_key] = prepare_string(
+                        rightsholder[attr_key] = normalize_string(
                             attr_name, attr_val
                         )
 
                     # data.owners.(publisher|writer).ipi
                     case "ipi":
                         attr_val = rightsholder[attr_key] = (
-                            prepare_string(attr_name, attr_val)
+                            normalize_string(attr_name, attr_val)
                             if isinstance(attr_val, str)
                             else str(attr_val)
                         )
-                        validate_numeric(attr_name, attr_val, int)
+                        coerce_number(attr_name, attr_val, int)
 
                     # data.owners.(publisher|writer).role
                     case "role":
-                        attr_val = rightsholder[attr_key] = prepare_string(
+                        attr_val = rightsholder[attr_key] = normalize_string(
                             attr_name, attr_val
                         ).upper()
                         if attr_val not in EnterpriseAPI._RIGHTSHOLDER_ROLES:
@@ -131,7 +133,13 @@ class EnterpriseAPI(MusixmatchResourceAPI):
                         | "perf_ownership_share"
                         | "sync_ownership_share"
                     ):
-                        validate_number(attr_key, attr_val, int, 0, 10_000)
+                        validate_number(
+                            attr_key,
+                            attr_val,
+                            int,
+                            lower_bound=0,
+                            upper_bound=10_000,
+                        )
 
                     case _:
                         raise ValueError(
@@ -209,7 +217,13 @@ class EnterpriseAPI(MusixmatchResourceAPI):
                         required_keys.remove(attr_key)
 
                     case "mech_share" | "perf_share" | "sync_share":
-                        validate_number(attr_name, attr_val, int, 0, 10_000)
+                        validate_number(
+                            attr_name,
+                            attr_val,
+                            int,
+                            lower_bound=0,
+                            upper_bound=10_000,
+                        )
                         optional_keys.discard(attr_key)
 
                     case _:
@@ -255,7 +269,7 @@ class EnterpriseAPI(MusixmatchResourceAPI):
 
                 # data.collection.validity_(begin|end)
                 case "validity_begin" | "validity_end":
-                    collection[attr_key] = prepare_datetime(
+                    collection[attr_key] = normalize_datetime(
                         attr_val, "%Y-%m-%d"
                     )
 
@@ -295,7 +309,7 @@ class EnterpriseAPI(MusixmatchResourceAPI):
             match attr_key:
                 # data.identifier
                 case "identifier":
-                    attr_val = work_data[attr_key] = prepare_string(
+                    attr_val = work_data[attr_key] = normalize_string(
                         attr_name, attr_val
                     )
                     if len(attr_val) > 40:
@@ -307,24 +321,24 @@ class EnterpriseAPI(MusixmatchResourceAPI):
 
                 # data.title
                 case "title":
-                    work_data[attr_key] = prepare_string(attr_name, attr_val)
+                    work_data[attr_key] = normalize_string(attr_name, attr_val)
                     required_keys.remove(attr_key)
 
                 # data.alternate_titles
                 case "alternative_titles":
                     validate_type(attr_name, attr_val, list)
                     work_data[attr_key] = [
-                        prepare_string(f"{attr_name}[{idx}]", title)
+                        normalize_string(f"{attr_name}[{idx}]", title)
                         for idx, title in enumerate(attr_val)
                     ]
 
                 # data.iswc
                 case "iswc":
-                    work_data[attr_key] = prepare_iswc(attr_val)
+                    work_data[attr_key] = normalize_iswc(attr_val)
 
                 # data.isrc
                 case "isrc":
-                    work_data[attr_key] = prepare_isrc(attr_val)
+                    work_data[attr_key] = normalize_isrc(attr_val)
 
                 # data.performers
                 case "performers":
@@ -334,13 +348,13 @@ class EnterpriseAPI(MusixmatchResourceAPI):
                         subattr_name = f"{attr_name}[{subattr_key!r}]"
                         match subattr_key:
                             case "name":
-                                attr_val[subattr_key] = prepare_string(
+                                attr_val[subattr_key] = normalize_string(
                                     subattr_name, subattr_val
                                 )
                                 required_subkeys.remove(subattr_key)
 
                             case "identifier":
-                                attr_val[subattr_key] = prepare_string(
+                                attr_val[subattr_key] = normalize_string(
                                     subattr_name, subattr_val
                                 )
 
@@ -379,7 +393,10 @@ class EnterpriseAPI(MusixmatchResourceAPI):
                             # data.lyrics.duration
                             case "duration":
                                 validate_number(
-                                    subattr_name, subattr_val, int, 0
+                                    subattr_name,
+                                    subattr_val,
+                                    int,
+                                    lower_bound=0,
                                 )
 
                             case _:
@@ -624,7 +641,7 @@ class EnterpriseAPI(MusixmatchResourceAPI):
         """
         self._client._require_api_key("enterprise.set_work_validity")
         validate_type("work_identifier", work_identifier, str)
-        work_identifier = prepare_string("work_identifier", work_identifier)
+        work_identifier = normalize_string("work_identifier", work_identifier)
         if not len(work_identifier) <= 40:
             raise ValueError(
                 "`work_identifier` must be between 1 and 40 characters long."
@@ -636,7 +653,9 @@ class EnterpriseAPI(MusixmatchResourceAPI):
             json={
                 "data": {
                     "identifier": work_identifier,
-                    "validity_end": prepare_datetime(valid_until, "%Y-%m-%d"),
+                    "validity_end": normalize_datetime(
+                        valid_until, "%Y-%m-%d"
+                    ),
                 }
             },
         ).json()
@@ -755,10 +774,22 @@ class EnterpriseAPI(MusixmatchResourceAPI):
         self._client._require_api_key("enterprise.screen_track_lyrics")
         params = {}
         if max_candidates is not None:
-            validate_number("max_candidates", max_candidates, int, 1, 20)
+            validate_number(
+                "max_candidates",
+                max_candidates,
+                int,
+                lower_bound=1,
+                upper_bound=20,
+            )
             params["size"] = max_candidates
         if limit is not None:
-            validate_number("limit", limit, int, 1, params.get("size", 20))
+            validate_number(
+                "limit",
+                limit,
+                int,
+                lower_bound=1,
+                upper_bound=params.get("size", 20),
+            )
             params["limit"] = limit
         return self._client._request(
             "POST",
@@ -849,7 +880,9 @@ class EnterpriseAPI(MusixmatchResourceAPI):
         """
         self._client._require_api_key("enterprise.get_track_catalog_record")
         return self._client._request(
-            "GET", "track.dump.get", params={"track_isrc": prepare_isrc(isrc)}
+            "GET",
+            "track.dump.get",
+            params={"track_isrc": normalize_isrc(isrc)},
         ).json()
 
     @TTLCache.cached_method(ttl="daily")

@@ -6,7 +6,7 @@ from datetime import datetime
 from numbers import Real
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
-from ..._utility import validate_number, validate_numeric, validate_type
+from ..._utility import coerce_number, validate_number, validate_type
 
 if TYPE_CHECKING:
     from typing import Any, Self
@@ -58,7 +58,7 @@ class AudioStreamInfo:
             validate_number(
                 "bit_depth", self.bit_depth, int, *self._BIT_DEPTH_RANGE
             )
-        validate_number("num_samples", self.num_samples, int, 0)
+        validate_number("num_samples", self.num_samples, int, lower_bound=0)
 
     @property
     @abstractmethod
@@ -437,7 +437,9 @@ class Position(NamedTuple):
         position : Position
             Position within a set.
         """
-        validate_number("position", position, int, 1 if strict else None)
+        validate_number(
+            "position", position, int, lower_bound=1 if strict else None
+        )
         return cls(position)
 
     @classmethod
@@ -470,13 +472,13 @@ class Position(NamedTuple):
         lower_bound = 1 if strict else None
         if num_slashes:
             position = position.split("/", maxsplit=1)
-            validate_numeric("position.number", position[0], int, lower_bound)
-            number = int(position[0])
+            number = coerce_number(
+                "position.number", position[0], int, lower_bound=lower_bound
+            )
             if position[1]:
-                validate_numeric(
-                    "position.total", position[1], int, lower_bound
+                total = coerce_number(
+                    "position.total", position[1], int, lower_bound=lower_bound
                 )
-                total = int(position[1])
                 if strict and number > total:
                     raise ValueError(
                         f"Position number {number} cannot be greater "
@@ -486,8 +488,11 @@ class Position(NamedTuple):
                 return cls(number, total)
             return cls(number)
         else:
-            validate_numeric("position", position, int, lower_bound)
-            return cls(int(position))
+            return cls(
+                coerce_number(
+                    "position", position, int, lower_bound=lower_bound
+                )
+            )
 
     @classmethod
     def from_tuple(
@@ -518,11 +523,13 @@ class Position(NamedTuple):
             Position within a set.
         """
         lower_bound = 1 if strict else None
-        validate_numeric("position[0]", position[0], int, lower_bound)
-        number = int(position[0])
+        number = coerce_number(
+            "position[0]", position[0], int, lower_bound=lower_bound
+        )
         if position[1]:
-            validate_numeric("position[1]", position[1], int, lower_bound)
-            total = int(position[1])
+            total = coerce_number(
+                "position[1]", position[1], int, lower_bound=lower_bound
+            )
             if strict and number > total:
                 raise ValueError(
                     f"Position number {number} cannot be greater "

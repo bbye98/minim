@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._types import ORDERED_COLLECTION_TYPES
-from ...._utility import copy_docstring, prepare_isrc
+from ...._utility import copy_docstring, normalize_isrc
 from ..._shared import TTLCache
 from ._shared import TIDALResourceAPI
 from .search import SearchAPI
@@ -651,9 +651,9 @@ class VideosAPI(TIDALResourceAPI):
         params = {}
         if isrcs is not None:
             if isinstance(isrcs, str):
-                isrcs = prepare_isrc(isrcs)
+                isrcs = normalize_isrc(isrcs)
             elif isinstance(isrcs, ORDERED_COLLECTION_TYPES):
-                isrcs = [prepare_isrc(isrc) for isrc in isrcs]
+                isrcs = [normalize_isrc(isrc) for isrc in isrcs]
             else:
                 raise ValueError(
                     "`isrcs` must be a string or a list of strings."

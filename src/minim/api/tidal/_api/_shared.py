@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
 from ...._utility import (
     join_values,
-    prepare_string,
+    normalize_string,
     validate_country_code,
     validate_locale,
     validate_type,
@@ -274,9 +274,9 @@ class TIDALResourceAPI(ResourceAPI):
                 else sorted(resource_identifiers)
             )
         if cursor is not None:
-            params["page[cursor]"] = prepare_string("cursor", cursor)
+            params["page[cursor]"] = normalize_string("cursor", cursor)
         if share_code is not None:
-            params["shareCode"] = prepare_string("share_code", share_code)
+            params["shareCode"] = normalize_string("share_code", share_code)
         return self._client._request(
             "GET", resource_type, params=params
         ).json()
@@ -377,9 +377,9 @@ class TIDALResourceAPI(ResourceAPI):
             if include_metadata:
                 params["include"] = relationship
         if cursor is not None:
-            params["page[cursor]"] = prepare_string("cursor", cursor)
+            params["page[cursor]"] = normalize_string("cursor", cursor)
         if share_code is not None:
-            params["shareCode"] = prepare_string("share_code", share_code)
+            params["shareCode"] = normalize_string("share_code", share_code)
         return self._client._request(
             "GET",
             f"{resource_type}/{resource_identifier}/relationships/{relationship}",

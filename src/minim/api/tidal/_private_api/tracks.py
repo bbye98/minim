@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from ...._utility import (
     copy_docstring,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -668,14 +668,14 @@ class PrivateTracksAPI(PrivateTIDALResourceAPI):
                   }
         """
         self._validate_tidal_ids(track_id, recursive=False)
-        quality = prepare_string("quality", quality).upper()
+        quality = normalize_string("quality", quality).upper()
         if quality not in self._AUDIO_QUALITIES:
             raise ValueError(
                 f"Invalid audio quality {quality!r}. Valid values: "
                 f"{join_values(self._AUDIO_QUALITIES)}."
             )
 
-        intent = prepare_string("intent", intent).upper()
+        intent = normalize_string("intent", intent).upper()
         if intent not in self._PLAYBACK_MODES:
             raise ValueError(
                 f"Invalid playback mode {intent!r}. Valid values: "

@@ -6,8 +6,8 @@ from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
 from ...._utility import (
     copy_docstring,
     join_values,
-    prepare_isrc,
-    prepare_string,
+    normalize_isrc,
+    normalize_string,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -83,7 +83,7 @@ class TracksAPI(TIDALResourceAPI):
             List of audio formats.
         """
         if isinstance(formats, str):
-            formats = prepare_string("formats", formats)
+            formats = normalize_string("formats", formats)
             if formats not in cls._FORMATS:
                 raise ValueError(
                     f"Invalid audio format {formats!r}. Valid values: "
@@ -210,7 +210,9 @@ class TracksAPI(TIDALResourceAPI):
                   }
         """
         params = {}
-        manifest_type = prepare_string("manifest_type", manifest_type).upper()
+        manifest_type = normalize_string(
+            "manifest_type", manifest_type
+        ).upper()
         if manifest_type not in self._MANIFEST_TYPES:
             raise ValueError(
                 f"Invalid manifest type {manifest_type!r}. Valid "
@@ -222,14 +224,14 @@ class TracksAPI(TIDALResourceAPI):
             if formats is None
             else self._prepare_formats(formats)
         )
-        uri_scheme = prepare_string("uri_scheme", uri_scheme).upper()
+        uri_scheme = normalize_string("uri_scheme", uri_scheme).upper()
         if uri_scheme not in self._URI_SCHEMES:
             raise ValueError(
                 f"Invalid URI scheme {uri_scheme!r}. Valid values: "
                 f"{join_values(self._URI_SCHEMES)}."
             )
         params["uriScheme"] = uri_scheme
-        intent = prepare_string("intent", intent).upper()
+        intent = normalize_string("intent", intent).upper()
         if intent not in self._USAGES:
             raise ValueError(
                 f"Invalid intent {intent!r}. Valid values: "
@@ -1212,9 +1214,9 @@ class TracksAPI(TIDALResourceAPI):
         params = {}
         if isrcs is not None:
             if isinstance(isrcs, str):
-                isrcs = prepare_isrc(isrcs)
+                isrcs = normalize_isrc(isrcs)
             elif isinstance(isrcs, COLLECTION_TYPES):
-                isrcs = [prepare_isrc(isrc) for isrc in isrcs]
+                isrcs = [normalize_isrc(isrc) for isrc in isrcs]
             else:
                 raise ValueError("`isrcs` must be one or more strings.")
             params["filter[isrc]"] = isrcs

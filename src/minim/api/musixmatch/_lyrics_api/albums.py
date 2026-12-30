@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...._utility import validate_number, validate_numeric, validate_type
+from ...._utility import coerce_number, validate_number, validate_type
 from ..._shared import TTLCache
 from ._shared import MusixmatchResourceAPI
 
@@ -113,7 +113,7 @@ class AlbumsAPI(MusixmatchResourceAPI):
                     }
                   }
         """
-        validate_numeric("album_id", album_id, int)
+        coerce_number("album_id", album_id, int)
         return self._client._request(
             "GET", "album.get", params={"album_id": album_id}
         ).json()
@@ -271,16 +271,18 @@ class AlbumsAPI(MusixmatchResourceAPI):
                     }
                   }
         """
-        validate_numeric("album_id", album_id, int)
+        coerce_number("album_id", album_id, int)
         params = {"album_id": album_id}
         if has_lyrics is not None:
             validate_type("has_lyrics", has_lyrics, bool)
             params["f_has_lyrics"] = int(has_lyrics)
         if limit is not None:
-            validate_number("limit", limit, int, 1, 100)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=100
+            )
             params["page_size"] = limit
         if page is not None:
-            validate_number("page", page, int, 1)
+            validate_number("page", page, int, lower_bound=1)
             params["page"] = page
         return self._client._request(
             "GET", "album.tracks.get", params=params

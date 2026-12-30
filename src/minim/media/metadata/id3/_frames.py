@@ -13,12 +13,12 @@ from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
 from ...._utility import (
     ASCII_CHARS_REGEX,
     as_buffer,
+    coerce_number,
     join_values,
-    prepare_isrc,
-    validate_key,
+    normalize_isrc,
     validate_language_code,
+    validate_musical_key,
     validate_number,
-    validate_numeric,
     validate_range,
     validate_type,
 )
@@ -129,24 +129,26 @@ class DateTime:
         self._extra = extra
         if strict:
             if year is not None:
-                validate_range("year", year, MINYEAR, MAXYEAR)
+                validate_range(
+                    "year", year, lower_bound=MINYEAR, upper_bound=MAXYEAR
+                )
             if month is not None:
-                validate_range("month", month, 1, 12)
+                validate_range("month", month, lower_bound=1, upper_bound=12)
             if day is not None:
                 validate_range(
                     "day",
                     day,
-                    1,
-                    self._get_num_days_in_month(month, year=year)
+                    lower_bound=1,
+                    upper_bound=self._get_num_days_in_month(month, year=year)
                     if year and month
                     else 31,
                 )
             if hour is not None:
-                validate_range("hour", hour, 0, 23)
+                validate_range("hour", hour, lower_bound=0, upper_bound=23)
             if minute is not None:
-                validate_range("minute", minute, 0, 59)
+                validate_range("minute", minute, lower_bound=0, upper_bound=59)
             if second is not None:
-                validate_range("second", second, 0, 59)
+                validate_range("second", second, lower_bound=0, upper_bound=59)
             if extra is not None:
                 validate_type("extra", extra, str)
 
@@ -316,13 +318,17 @@ class DateTime:
     @year.setter
     def year(self, value: int | None, /) -> None:
         if value is not None:
-            validate_range("year", value, MINYEAR, MAXYEAR)
+            validate_range(
+                "year", value, lower_bound=MINYEAR, upper_bound=MAXYEAR
+            )
             if self._month is not None and self._day is not None:
                 validate_range(
                     "day",
                     self._day,
-                    1,
-                    self._get_num_days_in_month(self._month, year=value),
+                    lower_bound=1,
+                    upper_bound=self._get_num_days_in_month(
+                        self._month, year=value
+                    ),
                 )
         self._year = value
 
@@ -336,13 +342,15 @@ class DateTime:
     @month.setter
     def month(self, value: int | None, /) -> None:
         if value is not None:
-            validate_range("month", value, 1, 12)
+            validate_range("month", value, lower_bound=1, upper_bound=12)
             if self._year is not None and self._day is not None:
                 validate_range(
                     "day",
                     self._day,
-                    1,
-                    self._get_num_days_in_month(value, year=self._year),
+                    lower_bound=1,
+                    upper_bound=self._get_num_days_in_month(
+                        value, year=self._year
+                    ),
                 )
         self._month = value
 
@@ -359,8 +367,10 @@ class DateTime:
             validate_range(
                 "day",
                 value,
-                1,
-                self._get_num_days_in_month(self._month, year=self._year)
+                lower_bound=1,
+                upper_bound=self._get_num_days_in_month(
+                    self._month, year=self._year
+                )
                 if self._year is not None and self._month is not None
                 else 31,
             )
@@ -376,7 +386,7 @@ class DateTime:
     @hour.setter
     def hour(self, value: int | None, /) -> None:
         if value is not None:
-            validate_range("hour", value, 0, 23)
+            validate_range("hour", value, lower_bound=0, upper_bound=23)
         self._hour = value
 
     @property
@@ -389,7 +399,7 @@ class DateTime:
     @minute.setter
     def minute(self, value: int | None, /) -> None:
         if value is not None:
-            validate_range("minute", value, 0, 59)
+            validate_range("minute", value, lower_bound=0, upper_bound=59)
         self._minute = value
 
     @property
@@ -402,7 +412,7 @@ class DateTime:
     @second.setter
     def second(self, value: int | None, /) -> None:
         if value is not None:
-            validate_range("second", value, 0, 59)
+            validate_range("second", value, lower_bound=0, upper_bound=59)
         self._second = value
 
     @property
@@ -708,8 +718,8 @@ class ID3v2FrameFlags:
         flags : ID3v2FrameFlags
             Flags.
         """
-        validate_number("status_flags", status_flags, int, 0)
-        validate_number("format_flags", format_flags, int, 0)
+        validate_number("status_flags", status_flags, int, lower_bound=0)
+        validate_number("format_flags", format_flags, int, lower_bound=0)
         match normalize_id3v2_tag_version(tag_version):
             case (2, 4, _):
                 return cls._from_bytes_2_4(
@@ -943,7 +953,9 @@ class ID3v2Frame(ABC):
             validate_type("flags", flags, ID3v2FrameFlags)
             self._flags = flags
             if flags._has_group_id:
-                validate_number("group_id", group_id, int, 0, 255)
+                validate_number(
+                    "group_id", group_id, int, lower_bound=0, upper_bound=255
+                )
             elif group_id is not None:
                 raise ValueError(
                     "A grouping identifier was specified, but the "
@@ -1389,7 +1401,9 @@ class ID3v2Frame(ABC):
         if value is None:
             self._flags._has_group_id = False
         else:
-            validate_number("group_id", value, int, 0, 255)
+            validate_number(
+                "group_id", value, int, lower_bound=0, upper_bound=255
+            )
         self._group_id = value
 
     def _decode_2_3(
@@ -2044,12 +2058,12 @@ class ID3v2NumericTextInfoFrame(ID3v2TextInfoFrame):
             lower_bound = cls._lower_bound
             upper_bound = cls._upper_bound
             for idx, val in enumerate(values):
-                validate_numeric(
+                coerce_number(
                     f"{name}[{idx}]",
                     val,
                     cls._numeric_type,
-                    lower_bound,
-                    upper_bound,
+                    lower_bound=lower_bound,
+                    upper_bound=upper_bound,
                 )
         obj._text_info = values
         return obj
@@ -2096,12 +2110,12 @@ class ID3v2NumericTextInfoFrame(ID3v2TextInfoFrame):
             lower_bound = cls._lower_bound
             upper_bound = cls._upper_bound
             for idx, val in enumerate(values):
-                validate_numeric(
+                coerce_number(
                     f"{name}[{idx}]",
                     val,
                     cls._numeric_type,
-                    lower_bound,
-                    upper_bound,
+                    lower_bound=lower_bound,
+                    upper_bound=upper_bound,
                 )
         obj._text_info = values
         return obj
@@ -2149,12 +2163,12 @@ class ID3v2NumericTextInfoFrame(ID3v2TextInfoFrame):
             lower_bound = cls._lower_bound
             upper_bound = cls._upper_bound
             for idx, val in enumerate(values):
-                validate_numeric(
+                coerce_number(
                     f"{name}[{idx}]",
                     val,
                     cls._numeric_type,
-                    lower_bound,
-                    upper_bound,
+                    lower_bound=lower_bound,
+                    upper_bound=upper_bound,
                 )
         obj._text_info = values
         return obj
@@ -2170,14 +2184,13 @@ class ID3v2NumericTextInfoFrame(ID3v2TextInfoFrame):
     ) -> None:
         numeric_type = self._numeric_type
         if isinstance(value, (int, float, str)):
-            validate_numeric(
+            value = coerce_number(
                 "text_info",
                 value,
                 numeric_type,
-                self._lower_bound,
-                self._upper_bound,
+                lower_bound=self._lower_bound,
+                upper_bound=self._upper_bound,
             )
-            value = numeric_type(value)
             if numeric_type is not float:
                 value = round(value)
             self._text_info = [str(value)]
@@ -2186,14 +2199,13 @@ class ID3v2NumericTextInfoFrame(ID3v2TextInfoFrame):
             lower_bound = self._lower_bound
             upper_bound = self._upper_bound
             for idx, val in enumerate(value):
-                validate_numeric(
+                val = coerce_number(
                     f"text_info[{idx}]",
                     val,
                     numeric_type,
-                    lower_bound,
-                    upper_bound,
+                    lower_bound=lower_bound,
+                    upper_bound=upper_bound,
                 )
-                val = numeric_type(val)
                 if numeric_type is not float:
                     val = round(val)
                 _text_info.append(str(val))
@@ -3153,7 +3165,9 @@ class ID3v2APICFrame(ID3v2Frame):
 
     @picture_type.setter
     def picture_type(self, value: int, /) -> None:
-        validate_number("picture_type", value, int, 0, 20)
+        validate_number(
+            "picture_type", value, int, lower_bound=0, upper_bound=20
+        )
         self._picture_type = value
 
     @property
@@ -4692,7 +4706,7 @@ class ID3v2TKEYFrame(ID3v2TextInfoFrame):
         )
         if strict:
             for ti in text_info:
-                validate_key(ti)
+                validate_musical_key(ti)
 
         obj = super(ID3v2TextInfoFrame, cls)._from_stream_2_2(
             stream, strict=strict
@@ -4741,7 +4755,7 @@ class ID3v2TKEYFrame(ID3v2TextInfoFrame):
         )
         if strict:
             for ti in obj._text_info:
-                validate_key(ti)
+                validate_musical_key(ti)
 
         return obj
 
@@ -4785,18 +4799,18 @@ class ID3v2TKEYFrame(ID3v2TextInfoFrame):
         )
         if strict:
             for ti in obj._text_info:
-                validate_key(ti)
+                validate_musical_key(ti)
 
         return obj
 
     @ID3v2TextInfoFrame.text_info.setter
     def text_info(self, value: str | OrderedCollection[str], /) -> None:
         if isinstance(value, str):
-            validate_key(value)
+            validate_musical_key(value)
             self._text_info = [value]
         else:
             for key in value:
-                validate_key(key)
+                validate_musical_key(key)
             self._text_info = list(value)
 
 
@@ -5647,7 +5661,7 @@ class ID3v2TSRCFrame(ID3v2TextInfoFrame):
         )
         obj._text_encoding = cls._TEXT_ENCODINGS[stream[6]]
         obj._text_info = [
-            prepare_isrc(isrc)
+            normalize_isrc(isrc)
             for isrc in cls._split_bytestream(
                 stream[7 : 6 + int.from_bytes(stream[3:6])],
                 encoding=obj._text_encoding,
@@ -5689,7 +5703,7 @@ class ID3v2TSRCFrame(ID3v2TextInfoFrame):
         )
         obj._text_encoding = cls._TEXT_ENCODINGS[stream[offset]]
         obj._text_info = [
-            prepare_isrc(isrc)
+            normalize_isrc(isrc)
             for isrc in cls._split_bytestream(
                 stream[offset + 1 : offset + frame_length],
                 encoding=obj._text_encoding,
@@ -5732,7 +5746,7 @@ class ID3v2TSRCFrame(ID3v2TextInfoFrame):
         )
         obj._text_encoding = cls._TEXT_ENCODINGS[stream[offset]]
         obj._text_info = [
-            prepare_isrc(isrc)
+            normalize_isrc(isrc)
             for isrc in cls._split_bytestream(
                 stream[offset + 1 : offset + frame_length],
                 encoding=obj._text_encoding,
@@ -5744,7 +5758,7 @@ class ID3v2TSRCFrame(ID3v2TextInfoFrame):
     def text_info(self, value: str | OrderedCollection[str], /) -> None:
         if isinstance(value, str):
             value = [value]
-        self._text_info = [prepare_isrc(isrc) for isrc in value]
+        self._text_info = [normalize_isrc(isrc) for isrc in value]
 
 
 class ID3v2TSSEFrame(ID3v2TextInfoFrame):

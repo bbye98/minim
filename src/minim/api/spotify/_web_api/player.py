@@ -710,7 +710,7 @@ class PlayerAPI(SpotifyResourceAPI):
             )
         if multiple and offset is not None:
             if isinstance(offset, int):
-                validate_number("offset", offset, int, 0)
+                validate_number("offset", offset, int, lower_bound=0)
                 payload["offset"] = {"position": offset}
             elif isinstance(offset, str):
                 self._validate_spotify_uri(offset, resource_types={"track"})
@@ -721,7 +721,7 @@ class PlayerAPI(SpotifyResourceAPI):
                     "(int) or a Spotify track URI (str)."
                 )
         if position_ms is not None:
-            validate_number("position_ms", position_ms, int, 0)
+            validate_number("position_ms", position_ms, int, lower_bound=0)
             payload["position_ms"] = position_ms
         self._control_playback("play", device_id=device_id, payload=payload)
 
@@ -912,7 +912,7 @@ class PlayerAPI(SpotifyResourceAPI):
         self._client._require_scopes(
             "player.seek_to_position", "user-modify-playback-state"
         )
-        validate_number("position_ms", position_ms, int, 0)
+        validate_number("position_ms", position_ms, int, lower_bound=0)
         self._control_playback(
             "seek", device_id=device_id, params={"position_ms": position_ms}
         )
@@ -1029,7 +1029,13 @@ class PlayerAPI(SpotifyResourceAPI):
         self._client._require_scopes(
             "player.set_volume", "user-modify-playback-state"
         )
-        validate_number("volume_percent", volume_percent, int, 0, 100)
+        validate_number(
+            "volume_percent",
+            volume_percent,
+            int,
+            lower_bound=0,
+            upper_bound=100,
+        )
         self._control_playback(
             "volume",
             device_id=device_id,
@@ -1279,16 +1285,20 @@ class PlayerAPI(SpotifyResourceAPI):
             if isinstance(played_after, datetime):
                 params["after"] = int(1_000 * played_after.timestamp())
             else:
-                validate_number("played_after", played_after, int, 0)
+                validate_number(
+                    "played_after", played_after, int, lower_bound=0
+                )
                 params["after"] = played_after
         elif played_before is not None:
             if isinstance(played_before, datetime):
                 params["before"] = int(1_000 * played_before.timestamp())
             else:
-                validate_number("played_before", played_before, int, 0)
+                validate_number(
+                    "played_before", played_before, int, lower_bound=0
+                )
                 params["before"] = played_before
         if limit is not None:
-            validate_number("limit", limit, int, 1, 50)
+            validate_number("limit", limit, int, lower_bound=1, upper_bound=50)
             params["limit"] = limit
         return self._client._request(
             "GET", "me/player/recently-played", params=params

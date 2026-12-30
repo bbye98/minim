@@ -291,9 +291,11 @@ class PrivateQobuzResourceAPI(ResourceAPI):
         if params is None:
             params = {}
         if limit is not None:
-            validate_number("limit", limit, int, 1, 500)
+            validate_number(
+                "limit", limit, int, lower_bound=1, upper_bound=500
+            )
             params["limit"] = limit
         if offset is not None:
-            validate_number("offset", offset, int, 0)
+            validate_number("offset", offset, int, lower_bound=0)
             params["offset"] = offset
         return self._client._request("GET", endpoint, params=params).json()

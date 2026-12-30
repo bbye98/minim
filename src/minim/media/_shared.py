@@ -406,7 +406,7 @@ class NULPadding:
         ValueError
             If `length` is not zero or positive.
         """
-        validate_number("length", length, int, 0)
+        validate_number("length", length, int, lower_bound=0)
         self._length = length
 
     def serialize(self, *args: Any, **kwargs: Any) -> bytes:

@@ -8,8 +8,8 @@ from ... import __version__
 from ..._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
 from ..._utility import (
     as_buffer,
-    prepare_isrc,
-    validate_numeric,
+    coerce_number,
+    normalize_isrc,
     validate_type,
 )
 from ._shared import AudioTags
@@ -50,23 +50,23 @@ class VorbisComment(AudioTags):
 
     _block_type: ClassVar[int] = 4  # FLAC
     _validators: ClassVar[dict[str, Callable]] = {
-        "BPM": lambda string_: validate_numeric(
-            "BPM", string_, int | float, 0
+        "BPM": lambda string_: coerce_number(
+            "BPM", string_, int | float, lower_bound=0
         ),
-        "COMPILATION": lambda string_: validate_numeric(
-            "COMPILATION", string_, bool | int, 0, 1
+        "COMPILATION": lambda string_: coerce_number(
+            "COMPILATION", string_, bool | int, lower_bound=0, upper_bound=1
         ),
-        "DISCNUMBER": lambda string_: validate_numeric(
-            "DISCNUMBER", string_, int, 1
+        "DISCNUMBER": lambda string_: coerce_number(
+            "DISCNUMBER", string_, int, lower_bound=1
         ),
-        "DISCTOTAL": lambda string_: validate_numeric(
-            "DISCTOTAL", string_, int, 1
+        "DISCTOTAL": lambda string_: coerce_number(
+            "DISCTOTAL", string_, int, lower_bound=1
         ),
-        "TRACKNUMBER": lambda string_: validate_numeric(
-            "TRACKNUMBER", string_, int, 1
+        "TRACKNUMBER": lambda string_: coerce_number(
+            "TRACKNUMBER", string_, int, lower_bound=1
         ),
-        "TRACKTOTAL": lambda string_: validate_numeric(
-            "TRACKTOTAL", string_, int, 1
+        "TRACKTOTAL": lambda string_: coerce_number(
+            "TRACKTOTAL", string_, int, lower_bound=1
         ),
     }
 
@@ -502,7 +502,7 @@ class VorbisComment(AudioTags):
 
     @isrc.setter
     def isrc(self, value: str | OrderedCollection[str], /) -> None:
-        self.set(ISRC=prepare_isrc(value))
+        self.set(ISRC=normalize_isrc(value))
 
     @property
     def label(self) -> list[str] | None:

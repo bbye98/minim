@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, ClassVar
 from ..._types import ORDERED_COLLECTION_TYPES, BytesLike
 from ..._utility import (
     as_buffer,
+    coerce_number,
     join_values,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from .._shared import NULPadding
@@ -269,7 +269,9 @@ class SlottedMP4Box(MP4Box, register=False):
     @version.setter
     def version(self, value: int) -> None:
         if self._is_full:
-            validate_number("version", value, int, 0, 255)
+            validate_number(
+                "version", value, int, lower_bound=0, upper_bound=255
+            )
         else:
             raise ValueError("Cannot set version for a non-full box.")
         self._version = value
@@ -284,7 +286,9 @@ class SlottedMP4Box(MP4Box, register=False):
     @flags.setter
     def flags(self, value: int) -> None:
         if self._is_full:
-            validate_number("flags", value, int, 0, 0xFFFFFF)
+            validate_number(
+                "flags", value, int, lower_bound=0, upper_bound=0xFFFFFF
+            )
         else:
             raise ValueError("Cannot set flags for a non-full box.")
         self._flags = value
@@ -599,7 +603,9 @@ class MP4dataBox(SlottedMP4Box):
     @data_type.setter
     def data_type(self, value: int) -> None:
         if (parent := self._parent) is None:
-            validate_number("data_type", value, int, 0, 0xFFFFFFFF)
+            validate_number(
+                "data_type", value, int, lower_bound=0, upper_bound=0xFFFFFFFF
+            )
         elif value not in (data_types := parent._data_types):
             raise ValueError(
                 f"Data type {value!r} is incompatible with the parent "
@@ -618,7 +624,9 @@ class MP4dataBox(SlottedMP4Box):
 
     @locale.setter
     def locale(self, value: int) -> None:
-        validate_number("locale", value, int, 0, 0xFFFFFFFF)
+        validate_number(
+            "locale", value, int, lower_bound=0, upper_bound=0xFFFFFFFF
+        )
         self._locale = value
 
     @SlottedMP4Box.parent.setter
@@ -938,7 +946,9 @@ class MP4ftypBox(SlottedMP4Box):
 
     @minor_version.setter
     def minor_version(self, value: int) -> None:
-        validate_number("minor_version", value, int, 0, 0xFFFFFFFF)
+        validate_number(
+            "minor_version", value, int, lower_bound=0, upper_bound=0xFFFFFFFF
+        )
         self._minor_version = value
 
     @property
@@ -1500,8 +1510,8 @@ class MP4mvhdBox(SlottedMP4Box):
             "creation_time",
             value,
             int,
-            0,
-            0xFFFFFFFFFFFFFFFF if self._version else 0xFFFFFFFF,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFFFFFFFFFF if self._version else 0xFFFFFFFF,
         )
         self._creation_time = value
 
@@ -1523,8 +1533,8 @@ class MP4mvhdBox(SlottedMP4Box):
             "modification_time",
             value,
             int,
-            0,
-            0xFFFFFFFFFFFFFFFF if self._version else 0xFFFFFFFF,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFFFFFFFFFF if self._version else 0xFFFFFFFF,
         )
         self._modification_time = value
 
@@ -1539,7 +1549,9 @@ class MP4mvhdBox(SlottedMP4Box):
 
     @timescale.setter
     def timescale(self, value: int) -> None:
-        validate_number("timescale", value, int, 1, 0xFFFFFFFF)
+        validate_number(
+            "timescale", value, int, lower_bound=1, upper_bound=0xFFFFFFFF
+        )
         self._timescale = value
 
     @property
@@ -1555,8 +1567,8 @@ class MP4mvhdBox(SlottedMP4Box):
             "duration",
             value,
             float,
-            0,
-            (0xFFFFFFFFFFFFFFFF if self._version else 0xFFFFFFFF)
+            lower_bound=0,
+            upper_bound=(0xFFFFFFFFFFFFFFFF if self._version else 0xFFFFFFFF)
             / self._timescale,
         )
         self._duration = round(value * self._timescale)
@@ -1573,7 +1585,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @preferred_rate.setter
     def preferred_rate(self, value: float) -> None:
         validate_number(
-            "preferred_rate", value, float, 0.0, 65_535.999_984_741_21
+            "preferred_rate",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=65_535.999_984_741_21,
         )
         self._preferred_rate = round(value * 0x10000)
 
@@ -1587,7 +1603,13 @@ class MP4mvhdBox(SlottedMP4Box):
 
     @preferred_volume.setter
     def preferred_volume(self, value: float) -> None:
-        validate_number("preferred_volume", value, float, 0.0, 255.996_093_75)
+        validate_number(
+            "preferred_volume",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=255.996_093_75,
+        )
         self._preferred_volume = round(value * 256)
 
     @property
@@ -1633,8 +1655,8 @@ class MP4mvhdBox(SlottedMP4Box):
                     f"transformation_matrix[{row_idx}][{col_idx}]",
                     col,
                     int | float,
-                    minimum,
-                    maximum,
+                    lower_bound=minimum,
+                    upper_bound=maximum,
                 )
                 encoded_row.append(round(col * scale))
             matrix.append(encoded_row)
@@ -1651,7 +1673,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @preview_time.setter
     def preview_time(self, value: float) -> None:
         validate_number(
-            "preview_time", value, float, 0, 0xFFFFFFFF / self._timescale
+            "preview_time",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFF / self._timescale,
         )
         self._preview_time = round(value * self._timescale)
 
@@ -1666,7 +1692,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @preview_duration.setter
     def preview_duration(self, value: float) -> None:
         validate_number(
-            "preview_duration", value, float, 0, 0xFFFFFFFF / self._timescale
+            "preview_duration",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFF / self._timescale,
         )
         self._preview_duration = round(value * self._timescale)
 
@@ -1681,7 +1711,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @poster_time.setter
     def poster_time(self, value: float) -> None:
         validate_number(
-            "poster_time", value, float, 0, 0xFFFFFFFF / self._timescale
+            "poster_time",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFF / self._timescale,
         )
         self._poster_time = round(value * self._timescale)
 
@@ -1697,7 +1731,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @selection_time.setter
     def selection_time(self, value: float) -> None:
         validate_number(
-            "selection_time", value, float, 0, 0xFFFFFFFF / self._timescale
+            "selection_time",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFF / self._timescale,
         )
         self._selection_time = round(value * self._timescale)
 
@@ -1712,7 +1750,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @selection_duration.setter
     def selection_duration(self, value: float) -> None:
         validate_number(
-            "selection_duration", value, float, 0, 0xFFFFFFFF / self._timescale
+            "selection_duration",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFF / self._timescale,
         )
         self._selection_duration = round(value * self._timescale)
 
@@ -1727,7 +1769,11 @@ class MP4mvhdBox(SlottedMP4Box):
     @current_time.setter
     def current_time(self, value: float) -> None:
         validate_number(
-            "current_time", value, float, 0, 0xFFFFFFFF / self._timescale
+            "current_time",
+            value,
+            float,
+            lower_bound=0,
+            upper_bound=0xFFFFFFFF / self._timescale,
         )
         self._current_time = round(value * self._timescale)
 
@@ -1741,7 +1787,9 @@ class MP4mvhdBox(SlottedMP4Box):
 
     @next_track_id.setter
     def next_track_id(self, value: int) -> None:
-        validate_number("next_track_id", value, int, 1, 0xFFFFFFFF)
+        validate_number(
+            "next_track_id", value, int, lower_bound=1, upper_bound=0xFFFFFFFF
+        )
         self._next_track_id = value
 
 
@@ -2074,12 +2122,14 @@ class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
             Associated data type of the integer metadata item value, if
             determinable.
         """
-        validate_numeric(
-            "value", value, int, cls._lower_bound, cls._upper_bound
+        value = coerce_number(
+            "value",
+            value,
+            int,
+            lower_bound=cls._lower_bound,
+            upper_bound=cls._upper_bound,
         )
-
         signed = cls._lower_bound < 0
-        value = int(value)
         return value.to_bytes(
             max(1, (value.bit_length() + (8 if signed else 7)) // 8),
             signed=signed,

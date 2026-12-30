@@ -29,7 +29,7 @@ from cryptography.x509.oid import NameOID
 
 from .. import FOUND, MINIM_DIR
 from .._types import COLLECTION_TYPES
-from .._utility import join_values, prepare_datetime, prepare_string
+from .._utility import join_values, normalize_datetime, normalize_string
 from . import db_connection, db_cursor
 
 if FOUND["playwright"]:
@@ -352,12 +352,12 @@ class TokenDatabase:
                 token_type,
                 access_token,
                 access_token_secret,
-                prepare_datetime(expires_at, "%Y-%m-%dT%H:%M:%SZ")
+                normalize_datetime(expires_at, "%Y-%m-%dT%H:%M:%SZ")
                 if expires_at
                 else None,
                 refresh_token,
                 json.dumps(extras) if isinstance(extras, dict) else None,
-                prepare_datetime(
+                normalize_datetime(
                     added_at or datetime.now(UTC), "%Y-%m-%dT%H:%M:%SZ"
                 ),
             ),
@@ -757,8 +757,8 @@ class APIClient(ABC):
             else None
         )
         if user_agent is not None:
-            self._client.headers["user-agent"] = prepare_string(
-                "user_agent", user_agent, allow_blank=True
+            self._client.headers["user-agent"] = normalize_string(
+                "user_agent", user_agent, allow_empty=True
             )
 
     def __enter__(self) -> Self:
@@ -2059,7 +2059,9 @@ class OAuth1APIClient(OAuthAPIClient):
         self._consumer_key = self._oauth["oauth_consumer_key"] = consumer_key
         self._consumer_secret = consumer_secret
         self._signing_key = f"{consumer_secret}&"
-        signature_method = prepare_string("signature_method", signature_method)
+        signature_method = normalize_string(
+            "signature_method", signature_method
+        )
         if signature_method not in self._SIGNATURE_METHODS:
             raise ValueError(
                 f"Invalid OAuth signature method {signature_method!r}. "

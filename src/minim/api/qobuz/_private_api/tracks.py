@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING
 
 from ...._types import COLLECTION_TYPES
 from ...._utility import (
+    coerce_number,
     copy_docstring,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -127,7 +127,13 @@ class PrivateTracksAPI(PrivateQobuzResourceAPI):
         self._validate_qobuz_ids(format_id, recursive=False)
         if isinstance(started_at, datetime):
             started_at = int(started_at.timestamp())
-        validate_number("started_at", started_at, int, 0, time.time())
+        validate_number(
+            "started_at",
+            started_at,
+            int,
+            lower_bound=0,
+            upper_bound=time.time(),
+        )
         validate_type("online", online, bool)
         validate_type("local", local, bool)
         if user_id is None:
@@ -150,7 +156,7 @@ class PrivateTracksAPI(PrivateQobuzResourceAPI):
             self._validate_qobuz_ids(device_id, recursive=False)
             event["device_id"] = device_id
         if intent is not None:
-            intent = prepare_string("intent", intent).lower()
+            intent = normalize_string("intent", intent).lower()
             if intent not in self._INTENTS:
                 raise ValueError(
                     f"Invalid intent {intent!r}. "
@@ -617,15 +623,15 @@ class PrivateTracksAPI(PrivateQobuzResourceAPI):
         self._validate_qobuz_ids(track_id, recursive=False)
         params = {"track_id": track_id}
         if format_id is not None:
-            validate_numeric("format_id", format_id, int)
-            if int(format_id) not in self._TRACK_FORMAT_IDS:
+            format_id = coerce_number("format_id", format_id, int)
+            if format_id not in self._TRACK_FORMAT_IDS:
                 raise ValueError(
                     f"Invalid format ID {format_id!r}. Valid values: "
                     f"{join_values(self._TRACK_FORMAT_IDS)}."
                 )
             params["format_id"] = format_id
         if intent is not None:
-            intent = prepare_string("intent", intent).lower()
+            intent = normalize_string("intent", intent).lower()
             if intent not in self._INTENTS:
                 raise ValueError(
                     f"Invalid intent {intent!r}. "

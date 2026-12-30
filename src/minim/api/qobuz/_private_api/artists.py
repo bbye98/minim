@@ -1196,7 +1196,13 @@ class PrivateArtistsAPI(PrivateQobuzResourceAPI):
             params["orderDirection"] = "desc" if descending else "asc"
         if include_tracks:
             if track_limit is not None:
-                validate_number("track_size", track_limit, int, 1, 30)
+                validate_number(
+                    "track_size",
+                    track_limit,
+                    int,
+                    lower_bound=1,
+                    upper_bound=30,
+                )
                 params["track_size"] = track_limit
             return self._get_paginated_resources(
                 "artist/getReleasesList",

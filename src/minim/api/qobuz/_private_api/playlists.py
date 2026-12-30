@@ -6,7 +6,7 @@ from ...._types import COLLECTION_TYPES
 from ...._utility import (
     copy_docstring,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_number,
     validate_type,
 )
@@ -250,8 +250,8 @@ class PrivatePlaylistsAPI(PrivateQobuzResourceAPI):
         self._client._require_authentication("playlists.create_playlist")
         payload = {"name": validate_type("name", name)}
         if description is not None:
-            payload["description"] = prepare_string(
-                "description", description, allow_blank=True
+            payload["description"] = normalize_string(
+                "description", description, allow_empty=True
             )
         if public is not None:
             validate_type("public", public, bool)
@@ -807,7 +807,9 @@ class PrivatePlaylistsAPI(PrivateQobuzResourceAPI):
                     }
                   }
         """
-        playlist_type = prepare_string("playlist_type", playlist_type).lower()
+        playlist_type = normalize_string(
+            "playlist_type", playlist_type
+        ).lower()
         if playlist_type not in {"last-created", "editor-picks"}:
             raise ValueError(
                 f"Invalid playlist type {playlist_type!r}. "
@@ -1133,10 +1135,10 @@ class PrivatePlaylistsAPI(PrivateQobuzResourceAPI):
         self._validate_qobuz_ids(playlist_id, recursive=False)
         payload = {}
         if name is not None:
-            payload["name"] = prepare_string("name", name)
+            payload["name"] = normalize_string("name", name)
         if description is not None:
-            payload["description"] = prepare_string(
-                "description", description, allow_blank=True
+            payload["description"] = normalize_string(
+                "description", description, allow_empty=True
             )
         if public is not None:
             validate_type("public", public, bool)
@@ -1273,7 +1275,7 @@ class PrivatePlaylistsAPI(PrivateQobuzResourceAPI):
             "playlists.reorder_playlist_items"
         )
         self._validate_qobuz_ids(playlist_id, recursive=False)
-        validate_number("to_index", to_index, int, 0)
+        validate_number("to_index", to_index, int, lower_bound=0)
         return self._client._request(
             "POST",
             "playlist/updateTracksPosition",

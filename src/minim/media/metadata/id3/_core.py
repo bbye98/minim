@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, ClassVar
 from ...._types import COLLECTION_TYPES, ORDERED_COLLECTION_TYPES
 from ...._utility import (
     as_buffer,
+    coerce_number,
     join_values,
     validate_iso_8859_1_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import NULPadding
@@ -248,8 +248,9 @@ class ID3v1:
                     )
                 value = value_
             else:
-                validate_numeric("genre", value, int, 0, 255)
-                value = int(value)
+                value = coerce_number(
+                    "genre", value, int, lower_bound=0, upper_bound=255
+                )
         self._genre = value
 
     @property
@@ -285,8 +286,9 @@ class ID3v1:
                     "`track_number` cannot be set when `comment` "
                     "exceeds 28 characters."
                 )
-            validate_numeric("track_number", value, int, 1, 255)
-            value = int(value)
+            value = coerce_number(
+                "track_number", value, int, lower_bound=0, upper_bound=255
+            )
         self._track_number = value
 
     @property
@@ -300,8 +302,9 @@ class ID3v1:
     @year.setter
     def year(self, value: int | str | None, /) -> None:
         if value is not None:
-            validate_numeric("year", value, int, 0, 9_999)
-            value = int(value)
+            value = coerce_number(
+                "year", value, int, lower_bound=0, upper_bound=9_999
+            )
         self._year = value
 
     def serialize(self, tag_version: str | tuple[int, int]) -> bytes:
@@ -547,7 +550,7 @@ class ID3v2Flags:
         flags : ID3v2Flags
             Flags for an ID3v2 tag.
         """
-        validate_number("byte_", byte_, int, 0)
+        validate_number("byte_", byte_, int, lower_bound=0)
         match normalize_id3v2_tag_version(tag_version):
             case (2, 4, _):
                 return cls._from_byte_2_4(byte_, strict=strict)
@@ -692,7 +695,7 @@ class ID3v2Padding(NULPadding):
 
     @length.setter
     def length(self, length: int, /) -> None:
-        validate_number("length", length, int, 0)
+        validate_number("length", length, int, lower_bound=0)
         self._length = length
 
 
@@ -1198,7 +1201,9 @@ class ID3v2(AudioTags):
 
     @tag_restrictions.setter
     def tag_restrictions(self, value: int, /) -> None:
-        validate_number("tag_restrictions", value, int, 0, 255)
+        validate_number(
+            "tag_restrictions", value, int, lower_bound=0, upper_bound=255
+        )
         self._tag_restrictions = value
 
     @property

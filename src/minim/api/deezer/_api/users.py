@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...._utility import prepare_string, validate_number, validate_type
+from ...._utility import normalize_string, validate_number, validate_type
 from ..._shared import TTLCache
 from ._shared import DeezerResourceAPI
 
@@ -250,7 +250,7 @@ class UsersAPI(DeezerResourceAPI):
             "user",
             user_id,
             "notifications",
-            params={"message": prepare_string("message", message)},
+            params={"message": normalize_string("message", message)},
         )
 
     def get_user_mix_tracks(
@@ -2130,7 +2130,7 @@ class UsersAPI(DeezerResourceAPI):
             "user",
             user_id,
             "playlists",
-            params={"name": prepare_string("name", name)},
+            params={"name": normalize_string("name", name)},
         )
 
     def update_playlist_details(
@@ -2198,10 +2198,10 @@ class UsersAPI(DeezerResourceAPI):
         )
         params = {}
         if name is not None:
-            params["name"] = prepare_string("name", name)
+            params["name"] = normalize_string("name", name)
         if description is not None:
-            params["description"] = prepare_string(
-                "description", description, allow_blank=True
+            params["description"] = normalize_string(
+                "description", description, allow_empty=True
             )
         if public is not None:
             validate_type("public", public, bool)
@@ -2604,7 +2604,9 @@ class UsersAPI(DeezerResourceAPI):
             "episodes.set_episode_resume_point", "manage_library"
         )
         self._validate_deezer_ids(episode_id, recursive=False)
-        validate_number("position", position, int, 0, 100)
+        validate_number(
+            "position", position, int, lower_bound=0, upper_bound=100
+        )
         return self._request_resource_relationship(
             "POST",
             "episode",
@@ -3192,11 +3194,11 @@ class UsersAPI(DeezerResourceAPI):
         )
         params = {}
         if album is not None:
-            params["album"] = prepare_string("album", album)
+            params["album"] = normalize_string("album", album)
         if artist is not None:
-            params["artist"] = prepare_string("artist", artist)
+            params["artist"] = normalize_string("artist", artist)
         if title is not None:
-            params["title"] = prepare_string("title", title)
+            params["title"] = normalize_string("title", title)
         if not params:
             raise ValueError("At least one change must be specified.")
         return self._request_resource_relationship(

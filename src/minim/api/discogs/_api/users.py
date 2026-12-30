@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._utility import (
+    coerce_number,
     join_values,
-    prepare_string,
+    normalize_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -278,20 +278,20 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication("users.update_user_profile")
         payload = {}
         if name is not None:
-            payload["name"] = prepare_string("name", name, allow_blank=True)
+            payload["name"] = normalize_string("name", name, allow_empty=True)
         if website is not None:
-            payload["home_page"] = prepare_string(
-                "website", website, allow_blank=True
+            payload["home_page"] = normalize_string(
+                "website", website, allow_empty=True
             )
         if location is not None:
-            payload["location"] = prepare_string(
-                "location", location, allow_blank=True
+            payload["location"] = normalize_string(
+                "location", location, allow_empty=True
             )
         if bio is not None:
             validate_type("bio", bio, str)
             payload["profile"] = bio
         if currency is not None:
-            currency = prepare_string("currency", currency).upper()
+            currency = normalize_string("currency", currency).upper()
             if currency not in self._CURRENCIES:
                 raise ValueError(
                     f"Invalid currency {currency!r}. "
@@ -645,7 +645,7 @@ class UsersAPI(DiscogsResourceAPI):
         """
         params = {}
         if sort_by is not None:
-            sort_by = prepare_string("sort_by", sort_by).lower()
+            sort_by = normalize_string("sort_by", sort_by).lower()
             if sort_by not in self._SORT_FIELDS:
                 raise ValueError(
                     f"Invalid sort field {sort_by!r}. "
@@ -771,7 +771,7 @@ class UsersAPI(DiscogsResourceAPI):
         return self._client._request(
             "POST",
             f"users/{self._resolve_username(username)}/collection/folder",
-            params={"name": prepare_string("folder_name", folder_name)},
+            params={"name": normalize_string("folder_name", folder_name)},
         ).json()
 
     @TTLCache.cached_method(ttl="user")
@@ -826,8 +826,8 @@ class UsersAPI(DiscogsResourceAPI):
                     "resource_url": <str>
                   }
         """
-        validate_numeric("folder_id", folder_id, int, 0)
-        if int(folder_id) == 0:
+        folder_id = coerce_number("folder_id", folder_id, int, lower_bound=0)
+        if folder_id == 0:
             self._client._require_authentication(
                 "users.get_user_collection_folder"
             )
@@ -900,11 +900,11 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.rename_user_collection_folder"
         )
-        validate_numeric("folder_id", folder_id, int, 2)
+        coerce_number("folder_id", folder_id, int, lower_bound=2)
         return self._client._request(
             "POST",
             f"users/{self._resolve_username(username)}/collection/folders/{folder_id}",
-            json={"name": prepare_string("folder_name", folder_name)},
+            json={"name": normalize_string("folder_name", folder_name)},
         ).json()
 
     def delete_user_collection_folder(
@@ -944,7 +944,7 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.delete_user_collection_folder"
         )
-        validate_numeric("folder_id", folder_id, int, 2)
+        coerce_number("folder_id", folder_id, int, lower_bound=2)
         self._client._request(
             "DELETE",
             f"users/{self._resolve_username(username)}"
@@ -1065,7 +1065,7 @@ class UsersAPI(DiscogsResourceAPI):
                     ]
                   }
         """
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "GET",
             f"users/{self._resolve_username(username)}"
@@ -1208,8 +1208,8 @@ class UsersAPI(DiscogsResourceAPI):
                     ]
                   }
         """
-        validate_numeric("folder_id", folder_id, int, 0)
-        if int(folder_id) == 0:
+        folder_id = coerce_number("folder_id", folder_id, int, lower_bound=0)
+        if folder_id == 0:
             self._client._require_authentication(
                 "users.get_user_collection_folder_releases"
             )
@@ -1281,8 +1281,8 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.add_user_collection_release"
         )
-        validate_numeric("folder_id", folder_id, int, 0)
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("folder_id", folder_id, int, lower_bound=0)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "POST",
             f"users/{self._resolve_username(username)}"
@@ -1360,15 +1360,17 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.update_user_collection_release_instance"
         )
-        validate_numeric("from_folder_id", from_folder_id, int, 0)
-        validate_numeric("release_id", release_id, int, 1)
-        validate_numeric("instance_id", instance_id, int, 1)
+        coerce_number("from_folder_id", from_folder_id, int, lower_bound=0)
+        coerce_number("release_id", release_id, int, lower_bound=1)
+        coerce_number("instance_id", instance_id, int, lower_bound=1)
         payload = {}
         if to_folder_id is not None:
-            validate_numeric("to_folder_id", to_folder_id, int, 0)
+            coerce_number("to_folder_id", to_folder_id, int, lower_bound=0)
             payload["folder_id"] = to_folder_id
         if rating is not None:
-            validate_number("rating", rating, int, 0, 5)
+            validate_number(
+                "rating", rating, int, lower_bound=0, upper_bound=5
+            )
             payload["rating"] = rating
         if not payload:
             raise RuntimeError("At least one change must be specified.")
@@ -1430,9 +1432,9 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.remove_user_collection_release_instance"
         )
-        validate_numeric("folder_id", folder_id, int, 0)
-        validate_numeric("release_id", release_id, int, 1)
-        validate_numeric("instance_id", instance_id, int, 1)
+        coerce_number("folder_id", folder_id, int, lower_bound=0)
+        coerce_number("release_id", release_id, int, lower_bound=1)
+        coerce_number("instance_id", instance_id, int, lower_bound=1)
         return self._client._request(
             "DELETE",
             f"users/{self._resolve_username(username)}"
@@ -1555,10 +1557,10 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.update_user_collection_release_field"
         )
-        validate_numeric("folder_id", folder_id, int, 0)
-        validate_numeric("release_id", release_id, int, 1)
-        validate_numeric("instance_id", instance_id, int, 1)
-        validate_numeric("field_id", field_id, int, 1)
+        coerce_number("folder_id", folder_id, int, lower_bound=0)
+        coerce_number("release_id", release_id, int, lower_bound=1)
+        coerce_number("instance_id", instance_id, int, lower_bound=1)
+        coerce_number("field_id", field_id, int, lower_bound=1)
         validate_type("value", value, str)
         self._client._request(
             "POST",
@@ -1833,7 +1835,7 @@ class UsersAPI(DiscogsResourceAPI):
                   }
         """
         self._client._require_authentication("users.add_user_wantlist_release")
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "PUT",
             f"users/{self._resolve_username(username)}/wants/{release_id}",
@@ -1946,12 +1948,16 @@ class UsersAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "users.update_user_wantlist_release"
         )
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         payload = {}
         if notes is not None:
-            payload["notes"] = prepare_string("notes", notes, allow_blank=True)
+            payload["notes"] = normalize_string(
+                "notes", notes, allow_empty=True
+            )
         if rating is not None:
-            validate_number("rating", rating, int, 0, 5)
+            validate_number(
+                "rating", rating, int, lower_bound=0, upper_bound=5
+            )
             payload["rating"] = rating
         return self._client._request(
             "POST",
@@ -2170,5 +2176,5 @@ class UsersAPI(DiscogsResourceAPI):
                     }
                   }
         """
-        validate_numeric("list_id", list_id, int, 1)
+        coerce_number("list_id", list_id, int, lower_bound=1)
         return self._client._request("GET", f"lists/{list_id}").json()

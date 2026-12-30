@@ -17,7 +17,7 @@ from .._utility import (
     ASCII_CHARS_REGEX,
     as_buffer,
     join_values,
-    prepare_isrc,
+    normalize_isrc,
     set_obj_attr,
     validate_number,
     validate_range,
@@ -208,8 +208,20 @@ class FLACStreamInfo(AudioStreamInfo, FLACMetadataBlock):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        validate_number("min_block_size", self.min_block_size, int, 16, 65_535)
-        validate_number("max_block_size", self.max_block_size, int, 16, 65_535)
+        validate_number(
+            "min_block_size",
+            self.min_block_size,
+            int,
+            lower_bound=16,
+            upper_bound=0xFFFF,
+        )
+        validate_number(
+            "max_block_size",
+            self.max_block_size,
+            int,
+            lower_bound=16,
+            upper_bound=0xFFFF,
+        )
         if self.min_block_size > self.max_block_size:
             raise ValueError(
                 "`min_block_size` must be less than or equal to "
@@ -218,8 +230,20 @@ class FLACStreamInfo(AudioStreamInfo, FLACMetadataBlock):
 
         min_frame_size = self.min_frame_size
         max_frame_size = self.max_frame_size
-        validate_number("min_frame_size", min_frame_size, int, 0, 16_777_215)
-        validate_number("max_frame_size", max_frame_size, int, 0, 16_777_215)
+        validate_number(
+            "min_frame_size",
+            min_frame_size,
+            int,
+            lower_bound=0,
+            upper_bound=0xFFFFFF,
+        )
+        validate_number(
+            "max_frame_size",
+            max_frame_size,
+            int,
+            lower_bound=0,
+            upper_bound=0xFFFFFF,
+        )
         if (
             min_frame_size
             and max_frame_size
@@ -374,7 +398,7 @@ class FLACPadding(NULPadding, FLACMetadataBlock):
 
     @block_data_length.setter
     def block_data_length(self, length: int, /) -> None:
-        validate_number("length", length, int, 0)
+        validate_number("length", length, int, lower_bound=0)
         self._length = length
 
     @classmethod
@@ -762,9 +786,9 @@ class FLACSeekPoint(
     def __new__(
         cls, sample_number: int, byte_offset: int, num_samples: int
     ) -> Self:
-        validate_number("sample_number", sample_number, int, 0)
-        validate_number("byte_offset", byte_offset, int, 0)
-        validate_number("num_samples", num_samples, int, 0)
+        validate_number("sample_number", sample_number, int, lower_bound=0)
+        validate_number("byte_offset", byte_offset, int, lower_bound=0)
+        validate_number("num_samples", num_samples, int, lower_bound=0)
         return tuple.__new__(cls, (sample_number, byte_offset, num_samples))
 
     def __repr__(self) -> str:
@@ -885,8 +909,8 @@ class FLACCueSheet(FLACMetadataBlock):
             "num_lead_in_samples",
             self.num_lead_in_samples,
             int,
-            0,
-            None if is_cd else 0,
+            lower_bound=0,
+            upper_bound=None if is_cd else 0,
         )
         validate_type("is_cd", is_cd, bool)
 
@@ -1193,10 +1217,12 @@ class FLACCueSheetTrack:
     indices: tuple[FLACCueSheetTrackIndex, ...]
 
     def __post_init__(self) -> None:
-        validate_number("sample_offset", self.sample_offset, int, 0)
-        validate_number("number", self.number, int, 0)
+        validate_number(
+            "sample_offset", self.sample_offset, int, lower_bound=0
+        )
+        validate_number("number", self.number, int, lower_bound=0)
         validate_type("isrc", self.isrc, str)
-        self.isrc = prepare_isrc(self.isrc)
+        self.isrc = normalize_isrc(self.isrc)
         validate_type("is_audio", self.is_audio, bool)
         validate_type("has_pre_emphasis", self.has_pre_emphasis, bool)
 
@@ -1279,7 +1305,7 @@ class FLACCueSheetTrack:
         set_obj_attr(
             obj,
             "isrc",
-            "" if isrc == 12 * b"\x00" else prepare_isrc(isrc.decode()),
+            "" if isrc == 12 * b"\x00" else normalize_isrc(isrc.decode()),
         )
         set_obj_attr(obj, "is_audio", bool(flags & 0x80))
         set_obj_attr(obj, "has_pre_emphasis", bool(flags & 0x40))
@@ -1407,8 +1433,8 @@ class FLACCueSheetTrackIndex(
     number: int
 
     def __new__(cls, sample_offset: int, number: int) -> Self:
-        validate_number("sample_offset", sample_offset, int, 0)
-        validate_number("number", number, int, 0)
+        validate_number("sample_offset", sample_offset, int, lower_bound=0)
+        validate_number("number", number, int, lower_bound=0)
         return tuple.__new__(cls, (sample_offset, number))
 
     def __repr__(self) -> str:
@@ -1604,7 +1630,9 @@ class FLACPicture(FLACMetadataBlock, ID3v2APICFrame):
             validate_type("flags", flags, ID3v2FrameFlags)
             set_obj_attr(self, "_flags", flags)
             if flags._has_group_id:
-                validate_number("group_id", group_id, int, 0, 255)
+                validate_number(
+                    "group_id", group_id, int, lower_bound=0, upper_bound=255
+                )
             elif group_id is not None:
                 raise ValueError(
                     "A grouping identifier was specified, but the "
@@ -1612,7 +1640,9 @@ class FLACPicture(FLACMetadataBlock, ID3v2APICFrame):
                 )
             set_obj_attr(self, "_group_id", group_id)
 
-        validate_number("picture_type", picture_type, int, 0, 20)
+        validate_number(
+            "picture_type", picture_type, int, lower_bound=0, upper_bound=20
+        )
         set_obj_attr(self, "_picture_type", picture_type)
 
         validate_type("mime_type", mime_type, str)
@@ -1649,13 +1679,15 @@ class FLACPicture(FLACMetadataBlock, ID3v2APICFrame):
                 )
         set_obj_attr(self, "_text_encoding", text_encoding)
 
-        validate_number("width", width, int, 0)
+        validate_number("width", width, int, lower_bound=0)
         set_obj_attr(self, "width", width)
-        validate_number("height", height, int, 0)
+        validate_number("height", height, int, lower_bound=0)
         set_obj_attr(self, "height", height)
-        validate_number("color_depth", color_depth, int, 0)
+        validate_number("color_depth", color_depth, int, lower_bound=0)
         set_obj_attr(self, "color_depth", color_depth)
-        validate_number("num_indexed_colors", num_indexed_colors, int, 0)
+        validate_number(
+            "num_indexed_colors", num_indexed_colors, int, lower_bound=0
+        )
         set_obj_attr(self, "num_indexed_colors", num_indexed_colors)
 
     def __repr__(self) -> str:
@@ -1706,7 +1738,9 @@ class FLACPicture(FLACMetadataBlock, ID3v2APICFrame):
             If `stream` contains an invalid :code:`PICTURE` block.
         """
         picture_type, mime_type_length = cls._STRUCT_II.unpack_from(stream)
-        validate_number("picture_type", picture_type, int, 0, 20)
+        validate_number(
+            "picture_type", picture_type, int, lower_bound=0, upper_bound=20
+        )
 
         offset = 8 + mime_type_length
         mime_type = stream[8:offset].tobytes().decode(encoding="ascii")
@@ -1820,7 +1854,9 @@ class UnknownFLACMetadataBlock(FLACMetadataBlock):
         ValueError
             If `block_type` is not a reserved FLAC metadata block type.
         """
-        validate_number("block_type", block_type, int, 7, 126)
+        validate_number(
+            "block_type", block_type, int, lower_bound=7, upper_bound=126
+        )
         set_obj_attr(self, "_block_type", block_type)
         validate_type("block_data", block_data, bytes | bytearray)
         set_obj_attr(self, "_block_data", bytes(block_data))
@@ -1870,7 +1906,9 @@ class UnknownFLACMetadataBlock(FLACMetadataBlock):
             If `block_type` is not a reserved FLAC metadata block type.
         """
         validate_type("stream", stream, BytesLike)
-        validate_number("block_type", block_type, int, 7, 126)
+        validate_number(
+            "block_type", block_type, int, lower_bound=7, upper_bound=126
+        )
         obj = cls.__new__(cls)
         set_obj_attr(obj, "_block_data", bytes(stream))
         set_obj_attr(obj, "_block_type", block_type)
@@ -2394,7 +2432,13 @@ class FLACAudio(Audio):
 
         blocks = self._metadata
         num_blocks = len(blocks)
-        validate_number("to_index", to_index, int, -num_blocks, num_blocks)
+        validate_number(
+            "to_index",
+            to_index,
+            int,
+            lower_bound=-num_blocks,
+            upper_bound=num_blocks,
+        )
         max_block_index = num_blocks - 1
         if to_index < num_blocks:
             to_index %= num_blocks
@@ -2421,8 +2465,8 @@ class FLACAudio(Audio):
                         f"metadata[{idx}]",
                         block_to_move,
                         int,
-                        -num_blocks,
-                        max_block_index,
+                        lower_bound=-num_blocks,
+                        upper_bound=max_block_index,
                     )
                     block_to_move %= num_blocks
                 elif isinstance(
@@ -2618,8 +2662,8 @@ class FLACAudio(Audio):
                         f"metadata[{idx}]",
                         block_to_remove,
                         int,
-                        -num_blocks,
-                        max_block_index,
+                        lower_bound=-num_blocks,
+                        upper_bound=max_block_index,
                     )
                     block_to_remove %= num_blocks
                 elif isinstance(

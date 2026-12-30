@@ -3,11 +3,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ...._utility import (
+    coerce_number,
     join_values,
-    prepare_datetime,
-    prepare_string,
+    normalize_datetime,
+    normalize_string,
     validate_number,
-    validate_numeric,
     validate_type,
 )
 from ..._shared import TTLCache
@@ -183,7 +183,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             validate_type("allow_offers", allow_offers, bool)
             payload["allow_offers"] = allow_offers
         if media_condition is not None:
-            media_condition = prepare_string(
+            media_condition = normalize_string(
                 "media_condition", media_condition
             )
             if media_condition not in self._CONDITIONS:
@@ -193,7 +193,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
                 )
             payload["condition"] = media_condition
         if price is not None:
-            validate_number("price", price, int | float, 0.01)
+            validate_number("price", price, int | float, lower_bound=0.01)
             payload["price"] = round(price, 2)
         if private_notes is not None:
             validate_type("private_notes", private_notes, str)
@@ -202,7 +202,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             validate_type("public_notes", public_notes, str)
             payload["comments"] = public_notes
         if status is not None:
-            status = prepare_string("status", status).capitalize()
+            status = normalize_string("status", status).capitalize()
             if status not in self._USER_LISTING_STATUSES:
                 raise ValueError(
                     f"Invalid listing status {status!r}. Valid values: "
@@ -211,13 +211,15 @@ class MarketplaceAPI(DiscogsResourceAPI):
             payload["status"] = status
         if shipping_count is not None:
             if shipping_count != "auto":
-                validate_number("shipping_count", shipping_count, int, 0)
+                validate_number(
+                    "shipping_count", shipping_count, int, lower_bound=0
+                )
             payload["format_quantity"] = shipping_count
         if storage_location is not None:
             validate_type("storage_location", storage_location, str)
             payload["location"] = storage_location
         if sleeve_condition is not None:
-            sleeve_condition = prepare_string(
+            sleeve_condition = normalize_string(
                 "sleeve_condition", sleeve_condition
             )
             if sleeve_condition not in (
@@ -231,7 +233,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             payload["sleeve_condition"] = sleeve_condition
         if weight is not None:
             if weight != "auto":
-                validate_number("weight", weight, int, 0)
+                validate_number("weight", weight, int, lower_bound=0)
             payload["weight"] = weight
         resp = self._client._request(
             "POST", f"marketplace/listings{endpoint_suffix}", json=payload
@@ -373,7 +375,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         """
         params = {}
         if status is not None:
-            status = prepare_string("status", status).capitalize()
+            status = normalize_string("status", status).capitalize()
             if status not in (
                 statuses := self._FILTER_LISTING_STATUSES
                 | self._USER_LISTING_STATUSES
@@ -383,7 +385,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
                     f"Valid values: {join_values(statuses)}."
                 )
         if sort_by is not None:
-            sort_by = prepare_string("sort_by", sort_by).lower()
+            sort_by = normalize_string("sort_by", sort_by).lower()
             if sort_by not in self._LISTING_SORT_FIELDS:
                 raise ValueError(
                     f"Invalid sort field {sort_by!r}. Valid values: "
@@ -512,10 +514,10 @@ class MarketplaceAPI(DiscogsResourceAPI):
                     "uri": <str>
                   }
         """
-        validate_numeric("listing_id", listing_id, int, 1)
+        coerce_number("listing_id", listing_id, int, lower_bound=1)
         params = {}
         if currency is not None:
-            currency = prepare_string("currency", currency).upper()
+            currency = normalize_string("currency", currency).upper()
             if currency not in self._CURRENCIES:
                 raise ValueError(
                     f"Invalid currency {currency!r}. "
@@ -640,7 +642,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
                   }
         """
         self._client._require_authentication("marketplace.create_listing")
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._upsert_listing(
             allow_offers=allow_offers,
             media_condition=media_condition,
@@ -749,7 +751,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             estimate the value.
         """
         self._client._require_authentication("marketplace.update_listing")
-        validate_numeric("listing_id", listing_id, int, 1)
+        coerce_number("listing_id", listing_id, int, lower_bound=1)
         return self._upsert_listing(
             f"/{listing_id}",
             allow_offers=allow_offers,
@@ -789,7 +791,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             **Examples**: :code:`172723812`, :code:`"2983532888"`.
         """
         self._client._require_authentication("marketplace.delete_listing")
-        validate_numeric("listing_id", listing_id, int, 1)
+        coerce_number("listing_id", listing_id, int, lower_bound=1)
         self._client._request("DELETE", f"marketplace/listings/{listing_id}")
 
     @TTLCache.cached_method(ttl="user")
@@ -881,7 +883,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         self._client._require_authentication("marketplace.get_order")
         return self._client._request(
             "GET",
-            f"marketplace/orders/{prepare_string('order_id', order_id)}",
+            f"marketplace/orders/{normalize_string('order_id', order_id)}",
         ).json()
 
     def update_order(
@@ -1013,7 +1015,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         self._client._require_authentication("marketplace.update_order")
         payload = {}
         if status is not None:
-            status = prepare_string("status", status).capitalize()
+            status = normalize_string("status", status).capitalize()
             if status not in self._USER_ORDER_STATUSES:
                 raise ValueError(
                     f"Invalid order status {status!r}. Valid values: "
@@ -1021,7 +1023,9 @@ class MarketplaceAPI(DiscogsResourceAPI):
                 )
             payload["status"] = status
         if shipping_fee is not None:
-            validate_number("shipping_fee", shipping_fee, int | float, 0)
+            validate_number(
+                "shipping_fee", shipping_fee, int | float, lower_bound=0
+            )
             payload["shipping"] = shipping_fee
         if len(payload) != 1:
             raise ValueError(
@@ -1029,7 +1033,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             )
         return self._client._request(
             "POST",
-            f"marketplace/orders/{prepare_string('order_id', order_id)}",
+            f"marketplace/orders/{normalize_string('order_id', order_id)}",
             json=payload,
         ).json()
 
@@ -1194,7 +1198,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         self._client._require_authentication("marketplace.get_my_orders")
         params = {}
         if status is not None:
-            status = prepare_string("status", status).capitalize()
+            status = normalize_string("status", status).capitalize()
             if status not in (
                 order_statuses := self._USER_ORDER_STATUSES
                 | self._FILTER_ORDER_STATUSES
@@ -1205,18 +1209,18 @@ class MarketplaceAPI(DiscogsResourceAPI):
                 )
             params["status"] = status
         if created_after is not None:
-            params["created_after"] = prepare_datetime(
+            params["created_after"] = normalize_datetime(
                 created_after, "%Y-%m-%dT%H:%M:%SZ"
             )
         if created_before is not None:
-            params["created_before"] = prepare_datetime(
+            params["created_before"] = normalize_datetime(
                 created_before, "%Y-%m-%dT%H:%M:%SZ"
             )
         if archived is not None:
             validate_type("archived", archived, bool)
             params["archived"] = archived
         if sort_by is not None:
-            sort_by = prepare_string("sort_by", sort_by).lower()
+            sort_by = normalize_string("sort_by", sort_by).lower()
             if sort_by not in self._ORDER_SORT_FIELDS:
                 raise ValueError(
                     f"Invalid sort field {sort_by!r}. Valid values: "
@@ -1304,7 +1308,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         self._client._require_authentication("marketplace.get_order_messages")
         return self._get_paginated_resources(
             "marketplace/orders"
-            f"/{prepare_string('order_id', order_id)}/messages",
+            f"/{normalize_string('order_id', order_id)}/messages",
             limit=limit,
             page=page,
         )
@@ -1397,7 +1401,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             validate_type("message", message, str)
             payload["message"] = message
         if status is not None:
-            status = prepare_string("status", status).capitalize()
+            status = normalize_string("status", status).capitalize()
             if status not in self._USER_ORDER_STATUSES:
                 raise ValueError(
                     f"Invalid order status {status!r}. Valid values: "
@@ -1410,7 +1414,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
             )
         return self._client._request(
             "POST",
-            f"marketplace/order/{prepare_string('order_id', order_id)}/messages",
+            f"marketplace/order/{normalize_string('order_id', order_id)}/messages",
             json=payload,
         ).json()
 
@@ -1448,10 +1452,10 @@ class MarketplaceAPI(DiscogsResourceAPI):
             **Sample response**:
             :code:`{"currency": <str>, "value": <float>}`.
         """
-        validate_number("price", price, int | float, 0)
+        validate_number("price", price, int | float, lower_bound=0)
         if currency is None:
             return self._client._request(f"marketplace/fee/{price}").json()
-        currency = prepare_string("currency", currency).upper()
+        currency = normalize_string("currency", currency).upper()
         if currency not in self._CURRENCIES:
             raise ValueError(
                 f"Invalid currency {currency!r}. "
@@ -1536,7 +1540,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         self._client._require_authentication(
             "marketplace.get_release_price_suggestions"
         )
-        validate_numeric("release_id", release_id, int, 1)
+        coerce_number("release_id", release_id, int, lower_bound=1)
         return self._client._request(
             "GET", f"marketplace/price_suggestions/{release_id}"
         ).json()
@@ -1587,7 +1591,7 @@ class MarketplaceAPI(DiscogsResourceAPI):
         """
         params = {}
         if currency is not None:
-            currency = prepare_string("currency", currency).upper()
+            currency = normalize_string("currency", currency).upper()
             if currency not in self._CURRENCIES:
                 raise ValueError(
                     f"Invalid currency {currency!r}. "

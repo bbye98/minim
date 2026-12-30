@@ -1137,8 +1137,8 @@ class MPEGAudio(Audio):
                         f"metadata[{idx}]",
                         container_to_remove,
                         int,
-                        -num_containers,
-                        max_container_index,
+                        lower_bound=-num_containers,
+                        upper_bound=max_container_index,
                     )
                     container_to_remove %= num_containers
                 elif isinstance(container_to_remove, MPEGTagContainer):
