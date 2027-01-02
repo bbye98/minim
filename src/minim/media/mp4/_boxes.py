@@ -10,6 +10,7 @@ from ..._utility import (
     as_buffer,
     coerce_number,
     join_values,
+    normalize_string,
     validate_number,
     validate_type,
 )
@@ -18,7 +19,7 @@ from ..metadata._shared import Position
 
 if TYPE_CHECKING:
     from pathlib import Path
-    from typing import Any, Self
+    from typing import Any, NoReturn, Self
 
     from ..._types import OrderedCollection
 
@@ -302,23 +303,25 @@ class SlottedMP4Box(MP4Box, register=False):
         self._flags = value
 
     @property
-    def parent(self) -> MP4Box | None:
+    def parent(self) -> MP4ContainerBox | None:
         """
         :bdg-primary:`get` :bdg-secondary:`set` Parent MP4 box.
         """
         return self._parent
 
     @parent.setter
-    def parent(self, value: MP4Box | None) -> None:
+    def parent(self, value: MP4ContainerBox | None) -> None:
         if self._is_top_level:
             if value is not None:
                 raise ValueError("Cannot set parent for a top-level box.")
         else:
-            validate_type("parent", value, MP4Box | None)
+            validate_type("parent", value, MP4ContainerBox | None)
 
         if self._parent is not None:
             self._parent._payload.remove(self)
         self._parent = value
+        if value is not None:
+            value._payload.append(self)
 
     def serialize(self) -> bytes:
         """
@@ -469,7 +472,12 @@ class MP4ContainerBox(SlottedMP4Box, register=False):
         )
         for idx, pl in enumerate(value):
             validate_type(f"payload[{idx}]", pl, MP4Box)
+
+        for pl in self._payload:
+            pl._parent = None
         self._payload = value
+        for pl in value:
+            pl._parent = self
 
 
 class MP4dataBox(SlottedMP4Box):
@@ -636,7 +644,11 @@ class MP4dataBox(SlottedMP4Box):
                 f"parent {value._fourcc.decode()} box."
             )
 
+        if self._parent is not None:
+            self._parent._payload.remove(self)
         self._parent = value
+        if value is not None:
+            value._payload.append(self)
 
     @property
     def value(self) -> bytes:
@@ -648,7 +660,14 @@ class MP4dataBox(SlottedMP4Box):
     @value.setter
     def value(self, value_: Any) -> None:
         if self._parent is None:
-            validate_type("value", value_, bytes)
+            if (
+                data_box_cls := MP4MetadataItemBox._TYPE_REGISTRY.get(
+                    self._data_type
+                )
+            ) is not None:
+                value_ = data_box_cls._prepare_user_value(value_)
+            else:
+                validate_type("value", value_, bytes)
         else:
             value_, data_type = self._parent._prepare_user_value(value_)
             if data_type is not None:
@@ -741,6 +760,14 @@ class MP4freeBox(MP4Box, NULPadding):
         return obj
 
     @property
+    def _parent_string(self) -> str | None:
+        """
+        String representation of parent MP4 box.
+        """
+        if self._parent is not None:
+            return f"<{type(self._parent).__name__}>"
+
+    @property
     def _payload(self) -> bytes:
         """
         Box payload.
@@ -755,16 +782,20 @@ class MP4freeBox(MP4Box, NULPadding):
         return self._length
 
     @property
-    def parent(self) -> MP4Box | None:
+    def parent(self) -> MP4ContainerBox | None:
         """
         Parent MP4 box.
         """
         return self._parent
 
     @parent.setter
-    def parent(self, value: MP4Box | None) -> None:
-        validate_type("parent", value, MP4Box | None)
+    def parent(self, value: MP4ContainerBox | None) -> None:
+        validate_type("parent", value, MP4ContainerBox | None)
+        if self._parent is not None:
+            self._parent._payload.remove(self)
         self._parent = value
+        if value is not None:
+            value._payload.append(self)
 
     def serialize(self) -> bytes:
         """
@@ -1014,7 +1045,6 @@ class MP4mdatBox(SlottedMP4Box):
         ----------
         media_data : bytes or bytearray; positional-only
             Media data.
-
         """
         self.media_data = media_data
         self._file_path = self._flags = self._parent = self._version = None
@@ -1117,8 +1147,118 @@ class MP4mdatBox(SlottedMP4Box):
 #     pass
 
 
-# class MP4meanBox(SlottedMP4Box):  # TODO
-#     pass
+class MP4meanBox(SlottedMP4Box):
+    """
+    Meaning (:code:`mean`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"mean"
+    _is_full: ClassVar[bool] = True
+    _is_top_level: ClassVar[bool] = False
+
+    __slots__ = ("_meaning",)
+
+    def __init__(
+        self,
+        meaning: bytes | str,
+        /,
+        *,
+        version: int = 0,
+        flags: int = 0,
+        parent: MP4Box | None = None,
+    ) -> None:
+        """
+        Parameters
+        ----------
+        meaning : bytes or str; positional-only
+            Metadata meaning.
+
+        version : int; keyword-only; default: :code:`0`
+            Version.
+
+        flags : int; keyword-only; default: :code:`0`
+            Flags.
+
+        parent : MP4Box or None; keyword-only; default: :code:`None`
+            Parent box.
+        """
+        self.parent = parent
+        self.version = version
+        self.flags = flags
+        self.meaning = meaning
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(meaning={self.meaning!r}, "
+            f"version={self.version}, flags={self.flags}, "
+            f"parent={self._parent_string})"
+        )
+
+    @classmethod
+    def _from_stream(
+        cls, stream: memoryview, /, *, parent: MP4Box | None, strict: bool
+    ) -> Self:
+        """
+        Instantiate a :class:`MP4meanBox` object from a MP4 box
+        bytestream.
+
+        Parameters
+        ----------
+        stream : memoryview; positional-only
+            MP4 box bytestream.
+
+        parent : MP4Box or None; keyword-only
+            Parent box.
+
+        strict : bool; keyword-only
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
+
+        Returns
+        -------
+        mean_box : MP4meanBox
+           MP4 :class:`mean` box.
+        """
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
+        )
+        obj._meaning = stream[offset:box_length].tobytes()
+        return obj
+
+    @property
+    def _payload(self) -> bytes:
+        """
+        Box payload.
+        """
+        return (
+            self._FULL_BOX_HEADER.pack(
+                self._version, self._flags.to_bytes(length=3)
+            )
+            + self._meaning
+        )
+
+    @property
+    def _payload_length(self) -> int:
+        """
+        Box payload length, in bytes.
+        """
+        return 4 + len(self._meaning)
+
+    @property
+    def meaning(self) -> str:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Metadata meaning.
+        """
+        return self._meaning.decode()
+
+    @meaning.setter
+    def meaning(self, value: bytes | str) -> None:
+        validate_type("meaning", value, bytes | str)
+        if isinstance(value, str):
+            value = normalize_string("meaning", value).encode()
+        elif not value:
+            raise ValueError("`meaning` cannot be an empty byte string.")
+        self._meaning = value
 
 
 class MP4metaBox(MP4ContainerBox):
@@ -1203,7 +1343,6 @@ class MP4mvhdBox(SlottedMP4Box):
 
     _EPOCH: ClassVar[datetime] = datetime(1904, 1, 1, tzinfo=UTC)
     _EPOCH_OFFSET: ClassVar[int] = -2_082_844_800
-    _STRUCT_HEADER: ClassVar[struct.Struct] = struct.Struct(">B3s")
     _STRUCTS: ClassVar[dict[int, struct.Struct]] = {
         0: struct.Struct(">5IH10s9i7I"),
         1: struct.Struct(">QQIQIH10s9i7I"),
@@ -1320,7 +1459,7 @@ class MP4mvhdBox(SlottedMP4Box):
         next_track_id : int; keyword-only; default: :code:`1`
             Track ID of the next track in the media.
 
-        parent : MP4Box | None; keyword-only; default: :code:`None`
+        parent : MP4Box or None; keyword-only; default: :code:`None`
             Parent box.
         """
         self.parent = parent
@@ -1380,7 +1519,8 @@ class MP4mvhdBox(SlottedMP4Box):
             Parent box.
 
         strict : bool; keyword-only
-            Whether to raise an exception if the box is malformed.
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
 
         Returns
         -------
@@ -1448,7 +1588,7 @@ class MP4mvhdBox(SlottedMP4Box):
         """
         Box payload.
         """
-        return self._STRUCT_HEADER.pack(
+        return self._FULL_BOX_HEADER.pack(
             self._version, self._flags.to_bytes(length=3)
         ) + self._STRUCTS[self._version].pack(
             self._creation_time,
@@ -1788,8 +1928,123 @@ class MP4mvhdBox(SlottedMP4Box):
         self._next_track_id = value
 
 
-# class MP4nameBox(SlottedMP4Box):  # TODO
-#     pass
+class MP4nameBox(SlottedMP4Box):
+    """
+    Name (:code:`name`) box.
+
+    .. seealso::
+
+       `Name atom ('name') <https://developer.apple.com
+       /documentation/quicktime-file-format/name_atom>`_.
+    """
+
+    _fourcc: ClassVar[bytes] = b"name"
+    _is_full: ClassVar[bool] = True
+    _is_top_level: ClassVar[bool] = False
+
+    __slots__ = ("_name",)
+
+    def __init__(
+        self,
+        name: bytes | str,
+        /,
+        *,
+        version: int = 0,
+        flags: int = 0,
+        parent: MP4Box | None = None,
+    ) -> None:
+        """
+        Parameters
+        ----------
+        name : bytes or str; positional-only
+            Metadata name.
+
+        version : int; keyword-only; default: :code:`0`
+            Version.
+
+        flags : int; keyword-only; default: :code:`0`
+            Flags.
+
+        parent : MP4Box or None; keyword-only; default: :code:`None`
+            Parent box.
+        """
+        self.parent = parent
+        self.version = version
+        self.flags = flags
+        self.name = name
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(name={self.name!r}, "
+            f"version={self.version}, flags={self.flags}, "
+            f"parent={self._parent_string})"
+        )
+
+    @classmethod
+    def _from_stream(
+        cls, stream: memoryview, /, *, parent: MP4Box | None, strict: bool
+    ) -> Self:
+        """
+        Instantiate a :class:`MP4nameBox` object from a MP4 box
+        bytestream.
+
+        Parameters
+        ----------
+        stream : memoryview; positional-only
+            MP4 box bytestream.
+
+        parent : MP4Box or None; keyword-only
+            Parent box.
+
+        strict : bool; keyword-only
+            Whether to ensure metadata strictly adheres to the MP4
+            specifications.
+
+        Returns
+        -------
+        name_box : MP4nameBox
+           MP4 :class:`name` box.
+        """
+        obj, box_length, _, offset = super()._from_stream(
+            stream, parent=parent, strict=strict
+        )
+        obj._name = stream[offset:box_length].tobytes()
+        return obj
+
+    @property
+    def _payload(self) -> bytes:
+        """
+        Box payload.
+        """
+        return (
+            self._FULL_BOX_HEADER.pack(
+                self._version, self._flags.to_bytes(length=3)
+            )
+            + self._name
+        )
+
+    @property
+    def _payload_length(self) -> int:
+        """
+        Box payload length, in bytes.
+        """
+        return 4 + len(self._name)
+
+    @property
+    def name(self) -> str:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Metadata name.
+        """
+        return self._name.decode()
+
+    @name.setter
+    def name(self, value: bytes | str) -> None:
+        validate_type("name", value, bytes | str)
+        if isinstance(value, str):
+            value = normalize_string("name", value).encode()
+        elif not value:
+            raise ValueError("`name` cannot be an empty byte string.")
+        self._name = value
 
 
 # class MP4trakBox(MP4ContainerBox):  # TODO
@@ -1818,6 +2073,8 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
     Metadata item box.
     """
 
+    _TYPE_REGISTRY: ClassVar[dict[int, type[MP4MetadataItemBox]]] = {}
+
     # https://developer.apple.com/documentation/quicktime-file-format
     # /well-known_types
     _data_types: ClassVar[range | set[int] | dict[int, Any]]
@@ -1826,6 +2083,18 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
     _is_top_level: ClassVar[bool] = False
 
     __slots__ = ()
+
+    def __init_subclass__(
+        cls,
+        *,
+        register: bool = True,
+        register_type: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        super().__init_subclass__(register=register, **kwargs)
+
+        if register_type:
+            cls._TYPE_REGISTRY |= dict.fromkeys(cls._data_types, cls)
 
     @classmethod
     @abstractmethod
@@ -1849,7 +2118,24 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
         """
         ...
 
+    @classmethod
     @abstractmethod
+    def _stringify_data_box_value(cls, data_box: MP4dataBox, /) -> bytes | str:
+        """
+        Stringify a metadata item value.
+
+        Parameters
+        ----------
+        data_box : MP4dataBox; positional-only
+            MP4 :code:`data` box to stringify.
+
+        Returns
+        -------
+        value : bytes or str
+            Stringified metadata item value.
+        """
+        ...
+
     def _normalize_values(self) -> list[bytes | str]:
         """
         Convert metadata item values to (byte)strings.
@@ -1859,28 +2145,36 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
         values : list[bytes | str]
             Valid metadata item values as (byte)strings.
         """
-        ...
+        return [
+            self._stringify_data_box_value(pl)
+            for pl in self._payload
+            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
+        ]
 
     @property
-    def value(self) -> list[bytes | str]:
+    def data(self) -> list[bytes | str]:
         """
-        :bdg-primary:`get` :bdg-secondary:`set` Metadata item value.
+        :bdg-primary:`get` :bdg-secondary:`set` Metadata item data.
         """
         return self._normalize_values()
 
-    @value.setter
-    def value(self, value_: Any, /) -> None:
-        if not isinstance(value_, list):
-            value_ = [value_]
+    @data.setter
+    def data(self, value: Any, /) -> None:
+        if not isinstance(value, list):
+            value = [value]
 
-        data = []
-        for val in value_:
+        payload = []
+        for val in value:
             if isinstance(val, MP4dataBox):
                 if val._data_type not in self._data_types:
                     raise ValueError(
                         f"Data type {val._data_type!r} is incompatible "
                         f"with the parent {self._fourcc.decode()} box."
                     )
+
+                if val._parent is not None:
+                    val._parent._payload.remove(val)
+                val._parent = self
             else:
                 val, data_type = self._prepare_user_value(val)
                 if data_type is None:
@@ -1893,8 +2187,11 @@ class MP4MetadataItemBox(MP4ContainerBox, register=False):
                 val = MP4dataBox(
                     data_type=data_type, locale=0, value=val, parent=self
                 )
-            data.append(val)
-        self._payload = data
+            payload.append(val)
+
+        for pl in self._payload:
+            pl._parent = None
+        self._payload = payload
 
 
 class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
@@ -1981,45 +2278,27 @@ class MP4PositionMetadataItemBox(MP4MetadataItemBox, register=False):
         ), 0
 
     @classmethod
-    def _stringify_value(cls, value: bytes) -> str | None:
+    def _stringify_data_box_value(cls, data_box: MP4dataBox, /) -> str:
         """
         Stringify a position metadata item value.
 
         Parameters
         ----------
-        value : bytes
-            Position metadata item value.
+        data_box : MP4dataBox; positional-only
+            MP4 :code:`data` box to stringify.
 
         Returns
         -------
         value : str or None
-            Stringified position metadata item value. If not valid,
-            :code:`None` is returned.
+            Stringified position metadata item value.
         """
-        try:
-            number, total = cls._STRUCT_UNPACK_PAYLOAD.unpack_from(value)
-            return f"{number}/{total}" if total else str(number)
-        except struct.error:
-            return
-
-    def _normalize_values(self) -> list[str]:
-        """
-        Convert position metadata item values to strings.
-
-        Returns
-        -------
-        values : list[str]
-            Position metadata item values as strings.
-        """
-        return [
-            value
-            for pl in self._payload
-            if isinstance(pl, MP4dataBox)
-            and (value := self._stringify_value(pl._value)) is not None
-        ]
+        number, total = cls._STRUCT_UNPACK_PAYLOAD.unpack_from(data_box._value)
+        return f"{number}/{total}" if total else str(number)
 
 
-class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
+class MP4TextMetadataItemBox(
+    MP4MetadataItemBox, register=False, register_type=True
+):
     """
     Text metadata item box.
     """
@@ -2061,23 +2340,27 @@ class MP4TextMetadataItemBox(MP4MetadataItemBox, register=False):
                 return value.encode("utf-16be"), 2
         return value, None
 
-    def _normalize_values(self) -> list[str]:
+    @classmethod
+    def _stringify_data_box_value(cls, data_box: MP4dataBox, /) -> str:
         """
-        Convert text metadata item values to strings.
+        Stringify a text metadata item value.
+
+        Parameters
+        ----------
+        data_box : MP4dataBox; positional-only
+            MP4 :code:`data` box to stringify.
 
         Returns
         -------
-        values : list[str]
-            Text metadata item values as strings.
+        value : str or None
+            Stringified text metadata item value.
         """
-        return [
-            pl._value.decode(self._data_types[pl._data_type])
-            for pl in self._payload
-            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
-        ]
+        return data_box._value.decode(cls._data_types[data_box._data_type])
 
 
-class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
+class MP4IntegerMetadataItemBox(
+    MP4MetadataItemBox, register=False, register_type=True
+):
     """
     Integer metadata item box.
     """
@@ -2134,52 +2417,176 @@ class MP4IntegerMetadataItemBox(MP4MetadataItemBox, register=False):
             signed=signed,
         ), 21 if signed else 22
 
-    def _normalize_values(self) -> list[str]:
+    @classmethod
+    def _stringify_data_box_value(cls, data_box: MP4dataBox, /) -> str:
         """
-        Convert integer metadata item values to strings.
+        Stringify an integer metadata item value.
+
+        Parameters
+        ----------
+        data_box : MP4dataBox; positional-only
+            MP4 :code:`data` box to stringify.
 
         Returns
         -------
-        values : list[str]
-            Integer metadata item values as strings.
+        value : str or None
+            Stringified integer metadata item value.
         """
-        return [
-            str(
-                int.from_bytes(
-                    pl._value, signed=self._data_types[pl._data_type]
+        return str(
+            int.from_bytes(
+                data_box._value, signed=cls._data_types[data_box._data_type]
+            )
+        )
+
+
+class MP4FreeformMetadataItemBox(MP4MetadataItemBox):
+    """
+    Freeform metadata item (:code:`----`) box.
+    """
+
+    _fourcc: ClassVar[bytes] = b"----"
+    _data_types: ClassVar[range] = range(0xFFFFFFFF)
+
+    __slots__ = ()
+
+    @classmethod
+    def _prepare_user_value(cls, value: Any, /) -> NoReturn:
+        """
+        Validate and normalize a user-specified freeform metadata item
+        value.
+
+        Parameters
+        ----------
+        value : Any; positional-only
+            Unused positional argument included only for compatibility.
+        """
+        raise TypeError(
+            "Values for freeform metadata item ('----') boxes must be "
+            "provided as MP4dataBox objects."
+        )
+
+    @classmethod
+    def _stringify_data_box_value(cls, data_box: MP4dataBox, /) -> bytes | str:
+        """
+        Stringify a freeform metadata item value.
+
+        Parameters
+        ----------
+        data_box : MP4dataBox; positional-only
+            MP4 :code:`data` box to stringify.
+
+        Returns
+        -------
+        value : str or None
+            Stringified freeform metadata item value.
+        """
+        if (
+            data_box_cls := cls._TYPE_REGISTRY.get(data_box._data_type)
+        ) is not None:
+            return data_box_cls._stringify_data_box_value(data_box)
+
+        return data_box._value
+
+    @property
+    def meaning(self) -> str | None:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Metadata meaning.
+        """
+        return (
+            None
+            if (
+                mean_box := next(
+                    (pl for pl in self._payload if isinstance(pl, MP4meanBox)),
+                    None,
                 )
             )
-            for pl in self._payload
-            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
-        ]
+            is None
+            else mean_box.meaning
+        )
 
+    @meaning.setter
+    def meaning(self, value: bytes | str | MP4meanBox) -> None:
+        if (
+            mean_box_idx := next(
+                (
+                    idx
+                    for idx, pl in enumerate(self._payload)
+                    if isinstance(pl, MP4meanBox)
+                ),
+                -1,
+            )
+        ) == -1:
+            if isinstance(value, MP4meanBox):
+                if value._parent is not None:
+                    value._parent._payload.remove(value)
+                value._parent = self
+            else:
+                value = MP4meanBox(value, parent=self)
+            self._payload.insert(0, value)
+        elif isinstance(value, MP4meanBox):
+            self._payload[mean_box_idx].parent = None
+            self._payload[mean_box_idx] = value
+            if value._parent is not None:
+                value._parent._payload.remove(value)
+            value._parent = self
+        else:
+            self._payload[mean_box_idx].meaning = value
 
-# class MP4FreeformMetadataItemBox(MP4MetadataItemBox):
-#     """
-#     Freeform metadata item box.
-#     """
+    @property
+    def name(self) -> str | None:
+        """
+        :bdg-primary:`get` :bdg-secondary:`set` Metadata name.
+        """
+        return (
+            None
+            if (
+                name_box := next(
+                    (pl for pl in self._payload if isinstance(pl, MP4nameBox)),
+                    None,
+                )
+            )
+            is None
+            else name_box.name
+        )
 
-#     _fourcc: ClassVar[bytes] = b"----"
-#     _data_types: ClassVar[range] = range(0xFFFFFFFF)
-
-#     __slots__ = ()
-
-#     @classmethod
-#     @abstractmethod
-#     def _prepare_user_value(cls, value: Any, /) -> tuple[bytes, int | None]:
-#         pass
-
-#     @abstractmethod
-#     def _normalize_values(self) -> list[str]:
-#         pass
-
-#     @property
-#     def value(self) -> list[str]:
-#         pass
-
-#     @value.setter
-#     def value(self, value_: Any, /) -> None:
-#         pass
+    @name.setter
+    def name(self, value: bytes | str | MP4nameBox) -> None:
+        if (
+            name_box_idx := next(
+                (
+                    idx
+                    for idx, pl in enumerate(self._payload)
+                    if isinstance(pl, MP4nameBox)
+                ),
+                -1,
+            )
+        ) == -1:
+            if isinstance(value, MP4nameBox):
+                if value._parent is not None:
+                    value._parent._payload.remove(value)
+                value._parent = self
+            else:
+                value = MP4nameBox(value, parent=self)
+            self._payload.insert(
+                next(
+                    (
+                        idx
+                        for idx, pl in enumerate(self._payload)
+                        if isinstance(pl, MP4meanBox)
+                    ),
+                    -1,
+                )
+                + 1,
+                value,
+            )
+        elif isinstance(value, MP4nameBox):
+            self._payload[name_box_idx].parent = None
+            self._payload[name_box_idx] = value
+            if value._parent is not None:
+                value._parent._payload.remove(value)
+            value._parent = self
+        else:
+            self._payload[name_box_idx].name = value
 
 
 # class MP4KeyedMetadataItemBox(MP4MetadataItemBox):
@@ -2442,7 +2849,7 @@ class MP4CwrtBox(MP4TextMetadataItemBox):
     __slots__ = ()
 
 
-class MP4covrBox(MP4MetadataItemBox):
+class MP4covrBox(MP4MetadataItemBox, register_type=True):
     """
     Artwork cover (:code:`covr`) box.
     """
@@ -2483,20 +2890,22 @@ class MP4covrBox(MP4MetadataItemBox):
                 "MP4 artwork covers must be JPEG, PNG, or BMP images."
             )
 
-    def _normalize_values(self) -> list[bytes]:
+    @classmethod
+    def _stringify_data_box_value(cls, data_box: MP4dataBox, /) -> bytes:
         """
-        Convert image metadata item values to bytes.
+        Stringify an image metadata item value.
+
+        Parameters
+        ----------
+        data_box : MP4dataBox; positional-only
+            MP4 :code:`data` box to stringify.
 
         Returns
         -------
-        values : list[bytes]
-            Image metadata item values.
+        value : bytes
+            Stringified image metadata item value.
         """
-        return [
-            pl._value
-            for pl in self._payload
-            if isinstance(pl, MP4dataBox) and pl._data_type in self._data_types
-        ]
+        return data_box._value
 
 
 class MP4cpilBox(MP4IntegerMetadataItemBox):

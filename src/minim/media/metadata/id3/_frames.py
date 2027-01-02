@@ -979,8 +979,7 @@ class ID3v2Frame(ABC):
                 if isinstance(frame_ids, bytes):
                     cls._REGISTRY[frame_ids] = cls
                 else:
-                    for frame_id in frame_ids:
-                        cls._REGISTRY[frame_id] = cls
+                    cls._REGISTRY |= dict.fromkeys(frame_ids, cls)
 
     @classmethod
     def _get_class(cls, frame_id: bytes, /) -> Self:
